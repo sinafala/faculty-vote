@@ -1,0 +1,27 @@
+# Signing material: never committed, in any project.
+*.p12
+*.p8
+*.cer
+*.certSigningRequest
+
+# Vote records hold real ballots. They never go into a repository.
+sessions/
+*.jsonl
+responses*.csv
+voters*.csv
+
+# Builds
+build/
+dist/
+__pycache__/
+*.pyc
+*.spec
+
+# The installer's own staging area
+install/*.zip
+backup/
+
+# Local settings and environments
+.venv/
+.DS_Store
+config.json

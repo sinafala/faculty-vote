@@ -1,0 +1,40 @@
+# pyproject.toml — Faculty Vote, the OSU Sociology faculty-candidate ballot
+#
+# The app uses only the Python standard library (tkinter, urllib, csv, json, zipfile,
+# hashlib), so there are no runtime dependencies. The build group is for packaging only and
+# is not installed by a plain sync.
+#
+# A virtual environment, if one is wanted, lives OUTSIDE this folder (~/.venvs/soc-voting).
+# The version must agree with version.py; tools/build_installer.py refuses to build otherwise.
+
+[project]
+name = "soc-voting"
+version = "3.0.0"
+description = "Runs an OSU Sociology faculty-candidate ballot in Qualtrics, counts it, and reports the result with an audit trail."
+readme = "README.md"
+authors = [{ name = "Samuel J. Clark", email = "work@samclark.net" }]
+maintainers = [{ name = "Samuel J. Clark", email = "work@samclark.net" }]
+license = "PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE.md", "NOTICE", "LICENSES/*"]
+requires-python = ">=3.9"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/sinafala/faculty-vote"
+
+[project.scripts]
+ballot-app = "ballot_app:main"
+
+[dependency-groups]
+build = ["pyinstaller>=6.0"]     # only to package the Mac app or Windows exe
+
+[tool.uv]
+default-groups = []
+
+[tool.setuptools]
+py-modules = ["ballot_app", "votecontrol", "qualtrics", "session", "audit",
+              "audit_report", "verify_audit", "config", "tally", "report", "version"]
+
+[build-system]
+requires = ["setuptools>=77"]    # 77 for the SPDX licence expression above
+build-backend = "setuptools.build_meta"

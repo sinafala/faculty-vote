@@ -1,0 +1,216 @@
+# The Faculty Vote installers, built from one tagged commit and attached to a GitHub release:
+# macOS for Apple silicon and for Intel (signed and notarised when the Apple secrets below are
+# set), and Windows (a setup program and a portable zip; not signed). Each build runs the frozen
+# program's own self-test, and the build fails if it does not pass.
+#
+# When it runs: on a pushed tag v<version>, every target, then a draft release; or by hand
+# (Actions › Release › Run workflow, or `gh workflow run release.yml [-f macos=true]`), which
+# builds Windows alone unless macOS is ticked, and releases nothing. Never on a branch push.
+#
+# Repository secrets for macOS signing and notarisation (Settings > Secrets and variables >
+# Actions). Set them with tools/apple_secrets.sh, which checks each set with Apple before
+# storing it. Without them the macOS programs are built unsigned and say so.
+#   APPLE_CERTIFICATE_P12_BASE64   the "Developer ID Application" certificate with its private
+#                                  key, exported as .p12 and base64-encoded
+#   APPLE_CERTIFICATE_PASSWORD     the .p12's password
+# and, for notarytool, either an App Store Connect API key:
+#   APPLE_API_KEY_P8_BASE64, APPLE_API_KEY_ID, APPLE_API_ISSUER
+# or an Apple ID of the team with an app-specific password:
+#   APPLE_ID, APPLE_APP_PASSWORD, APPLE_TEAM_ID
+#
+# Linux is deliberately not built: the program is a tkinter window, which would need the system
+# Tk bundled into an AppImage, and nobody has asked for it. Add it when someone does.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: "Also build on macOS, Apple silicon and Intel (signed when the Apple secrets are set)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    # One version, everywhere: version.py, pyproject.toml and, on a tag, the tag itself.
+    # Checked on Linux before any build is started.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag names the version the program carries
+        shell: bash
+        run: |
+          V="$(python3 -c 'import version; print(version.__version__)')"
+          P="$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          echo "version.py: $V   pyproject.toml: $P   ref: $GITHUB_REF_TYPE $GITHUB_REF_NAME"
+          if [ "$V" != "$P" ]; then
+            echo "::error::version.py says $V but pyproject.toml says $P"; exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$V" ]; then
+            echo "::error::the tag $GITHUB_REF_NAME does not name the program's version (v$V)"; exit 1
+          fi
+
+  build:
+    needs: version
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      # Every target on a tag. By hand, Windows alone unless `macos` is ticked, so the smallest
+      # run comes first. (A matrix `exclude` cannot drop an `include` entry, so the list is
+      # chosen whole.)
+      matrix:
+        include: ${{ fromJSON((github.event_name == 'push' || inputs.macos) && '[{"os":"macos-15","name":"macos-arm64"},{"os":"macos-15-intel","name":"macos-x86_64"},{"os":"windows-2022","name":"windows-x64"}]' || '[{"os":"windows-2022","name":"windows-x64"}]') }}
+    env:
+      HAS_APPLE: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: PyInstaller
+        shell: bash
+        run: python -m pip install --upgrade pyinstaller
+
+      - name: The offline tests
+        # The program is tested before it is wrapped up, not only afterwards. test_gui.py needs
+        # a screen, so it runs only where the runner has one.
+        shell: bash
+        run: |
+          python test_audit.py
+          python test_qualtrics.py
+          python test_app.py
+          python test_authorship.py
+
+      - name: The window's tests (macOS)
+        if: runner.os == 'macOS'
+        continue-on-error: true      # runners' GUI sessions vary
+        run: python test_gui.py
+
+      - name: Inno Setup (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and
+              -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Signing certificate and notary login (macOS)
+        if: runner.os == 'macOS' && env.HAS_APPLE == 'true'
+        env:
+          P12: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          API_KEY: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          ID: ${{ secrets.APPLE_ID }}
+          APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KC_PASSWORD="$(uuidgen)"
+          security create-keychain -p "$KC_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KC_PASSWORD" "$KEYCHAIN"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | grep 'Developer ID Application' | head -1 | sed -E 's/.*"(.*)"/\1/')"
+          test -n "$IDENTITY"
+          echo "APPLE_SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          if [ -n "$API_KEY" ]; then
+            echo "$API_KEY" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
+            {
+              echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/AuthKey.p8"
+              echo "APPLE_API_KEY_ID=$API_KEY_ID"
+              echo "APPLE_API_ISSUER=$API_ISSUER"
+            } >> "$GITHUB_ENV"
+          elif [ -n "$ID" ]; then
+            {
+              echo "APPLE_ID=$ID"
+              echo "APPLE_APP_PASSWORD=$APP_PASSWORD"
+              echo "APPLE_TEAM_ID=$TEAM_ID"
+            } >> "$GITHUB_ENV"
+          fi
+
+      - name: Build the program and its installer (signed)
+        if: runner.os == 'macOS' && env.HAS_APPLE == 'true'
+        run: python tools/build_installer.py --out dist --sign
+
+      - name: Build the program and its installer (unsigned)
+        if: runner.os != 'macOS' || env.HAS_APPLE != 'true'
+        shell: bash
+        run: |
+          python tools/build_installer.py --out dist \
+            --unsigned-reason "Windows is not code-signed (see DISTRIBUTION.md); on macOS, no Apple secrets are set in this repository."
+
+      - name: Remove the temporary keychain (macOS)
+        if: always() && runner.os == 'macOS' && env.HAS_APPLE == 'true'
+        continue-on-error: true
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db"
+
+      - name: Name the build report
+        shell: bash
+        run: cp dist/build-report.json "dist/build-report-${{ matrix.name }}.json"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: faculty-vote-${{ matrix.name }}
+          path: |
+            dist/FacultyVote-*.dmg
+            dist/FacultyVote-*-setup.exe
+            dist/FacultyVote-*-portable.zip
+            dist/build-report-*.json
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write        # the draft release
+      id-token: write        # the attestation's signing identity (Sigstore, no key to keep)
+      attestations: write    # to store the attestation with the repository
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd artifacts
+          sha256sum FacultyVote-* > SHA256SUMS
+          cat SHA256SUMS
+      - name: Attest where each installer was built
+        # Anyone can then check a download: gh attestation verify <file> -R sinafala/faculty-vote
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        with:
+          subject-path: |
+            artifacts/FacultyVote-*.dmg
+            artifacts/FacultyVote-*-setup.exe
+            artifacts/FacultyVote-*-portable.zip
+      - name: The release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          ls -la artifacts
+          gh release create "$TAG" artifacts/* --title "Faculty Vote ${TAG#v}" \
+            --notes-file .github/release-notes.md --verify-tag --draft

@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below.  Developed with the assistance of Claude (Anthropic) as a research assistant; every scientific decision is the author's, and the author reviewed everything it produced."
+title: "Faculty Vote: running a faculty-candidate ballot through Qualtrics, counting it, and leaving a record anyone can verify"
+type: software
+authors:
+  - family-names: Clark
+    given-names: Samuel J.
+    email: work@samclark.net
+    affiliation: "Department of Sociology, The Ohio State University"
+    orcid: "https://orcid.org/0000-0002-4929-6231"
+version: "3.0.0"
+license: PolyForm-Noncommercial-1.0.0
+repository-code: "https://github.com/sinafala/faculty-vote"

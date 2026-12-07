@@ -1,0 +1,26 @@
+StartDate,EndDate,Status,Progress,Duration (in seconds),Finished,RecordedDate,ResponseId,DistributionChannel,UserLanguage,Q1,Q2,Q3,Q4_1,Q4_2,Q4_3
+Start Date,End Date,Response Type,Progress,Duration (in seconds),Finished,Recorded Date,Response ID,Distribution Channel,User Language,Do you support extending an offer to Ana Rivera?,Do you support extending an offer to Ben Osei?,Do you support extending an offer to Chen Wu?,Rank the candidates in order of preference (1 = most preferred). You may leave a candidate unranked. - Ana Rivera,Rank the candidates in order of preference (1 = most preferred). You may leave a candidate unranked. - Ben Osei,Rank the candidates in order of preference (1 = most preferred). You may leave a candidate unranked. - Chen Wu
+"{""ImportId"":""startdate""}","{""ImportId"":""enddate""}","{""ImportId"":""status""}","{""ImportId"":""progress""}","{""ImportId"":""duration (in seconds)""}","{""ImportId"":""finished""}","{""ImportId"":""recordeddate""}","{""ImportId"":""responseid""}","{""ImportId"":""distributionchannel""}","{""ImportId"":""userlanguage""}","{""ImportId"":""Q1""}","{""ImportId"":""Q2""}","{""ImportId"":""Q3""}","{""ImportId"":""Q4_1""}","{""ImportId"":""Q4_2""}","{""ImportId"":""Q4_3""}"
+2027-02-11 15:33:19,2027-02-11 15:34:15,IP Address,100,56,True,2027-02-11 15:34:15,R_practice0000,email,EN,No,No,Yes,2,3,1
+2027-02-11 15:35:56,2027-02-11 15:38:25,IP Address,100,149,True,2027-02-11 15:38:25,R_practice0001,email,EN,No,No,Yes,2,3,1
+2027-02-11 15:35:21,2027-02-11 15:37:02,IP Address,100,101,True,2027-02-11 15:37:02,R_practice0002,email,EN,No,No,Yes,2,3,1
+2027-02-11 15:33:15,2027-02-11 15:35:47,IP Address,100,152,True,2027-02-11 15:35:47,R_practice0003,email,EN,No,No,Yes,2,3,1
+2027-02-11 15:35:40,2027-02-11 15:37:23,IP Address,100,103,True,2027-02-11 15:37:23,R_practice0004,email,EN,No,No,Yes,2,3,1
+2027-02-11 15:32:24,2027-02-11 15:35:25,IP Address,100,181,True,2027-02-11 15:35:25,R_practice0005,email,EN,No,No,Yes,2,3,1
+2027-02-11 15:32:47,2027-02-11 15:35:31,IP Address,100,164,True,2027-02-11 15:35:31,R_practice0006,email,EN,No,No,Yes,2,3,1
+2027-02-11 15:34:13,2027-02-11 15:36:50,IP Address,100,157,True,2027-02-11 15:36:50,R_practice0007,email,EN,No,No,Yes,2,3,1
+2027-02-11 15:35:54,2027-02-11 15:37:04,IP Address,100,70,True,2027-02-11 15:37:04,R_practice0008,email,EN,Yes,No,No,1,2,3
+2027-02-11 15:35:02,2027-02-11 15:35:57,IP Address,100,55,True,2027-02-11 15:35:57,R_practice0009,email,EN,Yes,No,No,1,2,3
+2027-02-11 15:35:06,2027-02-11 15:37:17,IP Address,100,131,True,2027-02-11 15:37:17,R_practice0010,email,EN,Yes,No,No,1,2,3
+2027-02-11 15:33:44,2027-02-11 15:35:04,IP Address,100,80,True,2027-02-11 15:35:04,R_practice0011,email,EN,Yes,No,No,1,2,3
+2027-02-11 15:34:43,2027-02-11 15:37:18,IP Address,100,155,True,2027-02-11 15:37:18,R_practice0012,email,EN,Yes,No,No,1,2,3
+2027-02-11 15:32:07,2027-02-11 15:34:54,IP Address,100,167,True,2027-02-11 15:34:54,R_practice0013,email,EN,Yes,No,No,1,2,3
+2027-02-11 15:32:28,2027-02-11 15:35:21,IP Address,100,173,True,2027-02-11 15:35:21,R_practice0014,email,EN,Yes,No,No,1,2,3
+2027-02-11 15:32:34,2027-02-11 15:34:50,IP Address,100,136,True,2027-02-11 15:34:50,R_practice0015,email,EN,Yes,No,No,1,2,3
+2027-02-11 15:32:06,2027-02-11 15:34:18,IP Address,100,132,True,2027-02-11 15:34:18,R_practice0016,email,EN,No,Yes,No,3,1,2
+2027-02-11 15:35:01,2027-02-11 15:35:41,IP Address,100,40,True,2027-02-11 15:35:41,R_practice0017,email,EN,No,Yes,No,3,1,2
+2027-02-11 15:34:58,2027-02-11 15:36:28,IP Address,100,90,True,2027-02-11 15:36:28,R_practice0018,email,EN,No,Yes,No,3,1,2
+2027-02-11 15:34:37,2027-02-11 15:37:14,IP Address,100,157,True,2027-02-11 15:37:14,R_practice0019,email,EN,No,Yes,No,3,1,2
+2027-02-11 15:34:51,2027-02-11 15:36:21,IP Address,100,90,True,2027-02-11 15:36:21,R_practice0020,email,EN,No,Yes,No,3,1,2
+2027-02-11 15:34:34,2027-02-11 15:36:33,IP Address,100,119,True,2027-02-11 15:36:33,R_practice0021,email,EN,No,Yes,No,3,1,2
+2027-02-11 15:33:18,2027-02-11 15:35:59,IP Address,100,161,True,2027-02-11 15:35:59,R_practice0022,email,EN,No,Yes,No,3,1,2

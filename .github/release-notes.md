@@ -1,0 +1,51 @@
+Runs an OSU Sociology faculty-candidate vote end to end through Qualtrics, counts it by the
+rule the faculty adopted, and seals a record anyone can verify afterwards.
+
+## Which file do I want?
+
+| Your computer | Download |
+|---|---|
+| Mac with Apple silicon (M1 and later) | `FacultyVote-<version>-macos-arm64.dmg` |
+| Mac with an Intel processor | `FacultyVote-<version>-macos-x86_64.dmg` |
+| Windows | `FacultyVote-<version>-windows-x86_64-setup.exe` |
+| Windows, without installing anything | `…-windows-x86_64-portable.zip` |
+
+On a Mac, the Apple menu › About This Mac says which chip you have.
+
+## Installing
+
+**macOS.** Open the `.dmg` and drag "Faculty Vote" into Applications. The program is signed
+with the author's Apple Developer ID and notarised by Apple, so macOS asks only once whether
+to open an application downloaded from the internet. Click Open.
+
+**Windows.** Run the setup program. It installs for you alone and needs no administrator
+rights. The program is not code-signed, so Windows shows **"Windows protected your PC"** the
+first time: click **More info**, then **Run anyway**. A computer with Smart App Control
+switched on will refuse it outright; use the portable zip on another machine, or ask IT.
+
+## Checking your download
+
+Every file's SHA-256 is in `SHA256SUMS`.
+
+```
+shasum -a 256 -c SHA256SUMS      # macOS
+sha256sum -c SHA256SUMS          # Linux, or Git Bash on Windows
+```
+
+Each installer also carries a signed record of where it was built: this repository's
+workflow, from the tagged commit. With the GitHub command-line tool:
+
+```
+gh attestation verify FacultyVote-<version>-macos-arm64.dmg -R sinafala/faculty-vote
+```
+
+## Removing it
+
+**macOS:** drag the program from Applications to the Bin, and delete
+`~/Library/Application Support/BallotApp` if you want its remembered settings gone too.
+
+**Windows:** Settings › Apps › Faculty Vote › Uninstall. The uninstaller also removes
+`%APPDATA%\BallotApp`.
+
+Neither touches the folders of votes you have run. Those are records; they stay where they
+were put.
