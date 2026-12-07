@@ -60,6 +60,12 @@ def main():
     try:
         root = tk.Tk()
     except tk.TclError as e:
+        # A Python whose Tcl/Tk cannot find its own library is broken, not screenless: fail,
+        # or a test run from such an environment looks green with nothing tested. (A uv venv
+        # needs TCL_LIBRARY and TK_LIBRARY pointed at its base Python; venv-setup does that.)
+        if "usable init.tcl" in str(e) or "usable tk.tcl" in str(e):
+            print(f"FAIL: this Python's Tcl/Tk is not usable ({e}).")
+            return 1
         print(f"No screen available ({e}). Run under xvfb-run to test the window.")
         return 0
     app = ballot_app.App(root)

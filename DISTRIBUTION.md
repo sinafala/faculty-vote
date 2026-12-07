@@ -34,8 +34,9 @@ Change both, in one commit, and tag that commit `v<version>`.
 The same tool runs in CI and on Sam's Mac:
 
 ```bash
-python3 tools/build_installer.py --out dist                 # unsigned, for testing
-python3 tools/build_installer.py --out dist --sign          # signed + notarised (macOS)
+PY=~/.venvs/faculty-vote/bin/python                    # made by venv-setup (CLAUDE.md)
+$PY tools/build_installer.py --out dist                 # unsigned, for testing
+$PY tools/build_installer.py --out dist --sign          # signed + notarised (macOS)
 ```
 
 It draws the icon (no image file in git), runs PyInstaller, checks that no vote data or
@@ -46,9 +47,12 @@ SHA-256 and — for a signed build — which form of credentials was used, never
 That self-test is the step worth keeping. It is what catches a module PyInstaller failed to
 collect: the window would open and then fail at the moment someone counted a ballot.
 
-It needs PyInstaller (`python3 -m pip install pyinstaller`) and, on Windows, Inno Setup. The
-Python used must have tkinter — uv's Pythons sometimes do not. To check:
-`python3 -c "import tkinter; print('ok')"`.
+It needs PyInstaller, which it runs with the Python that runs it: on the Mac the
+environment's build group supplies it, and CI installs it itself. On Windows it also needs
+Inno Setup. That Python must be able to open a window:
+`$PY -c "import tkinter; tkinter.Tk().destroy(); print('ok')"`. A uv venv can do so only
+once `venv-setup` has linked its base Python's Tcl/Tk into it. Built from the venv on 7
+December 2026, the app carried Tcl/Tk and passed its self-test.
 
 ---
 

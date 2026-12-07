@@ -21,7 +21,9 @@ __pycache__/
 install/*.zip
 backup/
 
-# Local settings and environments
+# Local settings and environments (the environment itself is ~/.venvs/faculty-vote;
+# venv-setup's editable install leaves the egg-info here)
 .venv/
+*.egg-info/
 .DS_Store
 config.json

@@ -24,28 +24,35 @@ cd faculty-vote
 python3 ballot_app.py
 ```
 
-Python 3.9 or later, with tkinter. Nothing else — no packages to install. To check a
-particular Python:
+Python 3.9 or later, with a working tkinter. Nothing else — no packages to install. To check
+a particular Python (opening a window is the real test; the import alone can succeed when
+Tcl/Tk cannot start):
 
 ```bash
-python3 -c "import tkinter; print('ok')"
+python3 -c "import tkinter; tkinter.Tk().destroy(); print('ok')"
 ```
 
-If you want a virtual environment, keep it **outside** this folder:
+If you want a virtual environment, keep it **outside** this folder, as the maintainer does:
 
 ```bash
-uv venv ~/.venvs/soc-voting --python 3.12
+uv venv ~/.venvs/faculty-vote --python 3.12
+~/.venvs/faculty-vote/bin/python ballot_app.py
 ```
 
-Note that uv's Pythons sometimes lack tkinter. If so, just use the system Python — the app
-has no dependencies, so there is nothing a virtual environment buys you here.
+A venv made from one of uv's own Pythons can fail to open the window with "Cannot find a
+usable init.tcl": Tcl looks for its library beside the venv's `python`, not the Python it was
+made from. Symbolic links in the venv's `lib/` to that Python's `lib/tcl*` and `lib/tk*`
+folders fix it.
 
 ## Build a double-clickable app
 
 ```bash
-python3 -m pip install pyinstaller
-python3 tools/build_installer.py --out dist
+uv pip install --python ~/.venvs/faculty-vote/bin/python pyinstaller
+~/.venvs/faculty-vote/bin/python tools/build_installer.py --out dist
 ```
+
+(Any Python with a working tkinter and PyInstaller will do: the tool runs PyInstaller with
+the Python that runs it.)
 
 That makes a `.dmg` on a Mac and a setup program plus a portable zip on Windows. It cannot
 cross-build: the Windows installer must be made on Windows, the Mac one on a Mac — which is

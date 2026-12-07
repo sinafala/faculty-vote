@@ -1,14 +1,22 @@
 # Working on Faculty Vote
 
-Python standard library only. Run and test with any Python 3.12+ that has tkinter (uv's own
-3.12 does; check with `python3 -c "import tkinter"`). No environment is needed except
-PyInstaller, and only to build. The repository is **public**.
+Python standard library only. The repository is **public**.
+
+**The environment is `~/.venvs/faculty-vote`**, made by `venv-setup` in this folder from
+`pyproject.toml`: Python 3.12 (from `.python-version`) and the build group's PyInstaller.
+- Run Python by its full path. Never `uv run` or `uv sync` here: they would make a `.venv` in
+  the repository. Not the bare `python3` either: in shells started from Positron it is
+  another project's environment.
+- `venv-setup` must be the version of 7 December 2026 or later, which links uv's Tcl/Tk into
+  the venv. Without that link the window cannot open, and `test_gui.py` now fails rather than
+  passing as "no screen".
 
 ## Before and after any change
 
 ```bash
-python3 test_audit.py && python3 test_qualtrics.py && python3 test_app.py \
-  && python3 test_authorship.py && python3 test_gui.py && python3 ballot_app.py --self-test
+PY=~/.venvs/faculty-vote/bin/python
+$PY test_audit.py && $PY test_qualtrics.py && $PY test_app.py \
+  && $PY test_authorship.py && $PY test_gui.py && $PY ballot_app.py --self-test
 ```
 
 None touches the network. All must pass before a commit; CI only confirms them.
