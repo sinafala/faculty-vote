@@ -8,6 +8,6 @@ authors:
     email: work@samclark.net
     affiliation: "Department of Sociology, The Ohio State University"
     orcid: "https://orcid.org/0000-0002-4929-6231"
-version: "3.0.0"
+version: "3.0.1"
 license: PolyForm-Noncommercial-1.0.0
 repository-code: "https://github.com/sinafala/faculty-vote"

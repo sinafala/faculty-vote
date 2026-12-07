@@ -8,7 +8,7 @@ The program's About box is made from the authorship settings below, and test_aut
 checks that pyproject.toml, CITATION.cff, NOTICE, LICENSE.md, README.md and the Windows
 installer say the same.
 """
-__version__ = "3.0.0"
+__version__ = "3.0.1"
 APP_NAME = "Faculty Vote"          # the Mac bundle and the Windows program
 SLUG = "FacultyVote"               # file names, the Windows install folder
 

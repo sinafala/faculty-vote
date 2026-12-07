@@ -20,11 +20,52 @@ import io
 import json
 import os
 import ssl
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+
+#: macOS's own list of trusted certificate authorities, kept current by system updates.
+MAC_CERTS = "/etc/ssl/cert.pem"
+_TLS = None
+
+
+def tls_context():
+    """The SSL context every connection uses: one that can check Qualtrics' certificate
+    wherever the program runs.
+
+    Python's defaults find the computer's trusted certificates when run from source, and on
+    Windows (its own certificate store). A program frozen from python.org's Python on macOS
+    looks for them in an installation that is not there, and every connection fails with
+    "unable to get local issuer certificate" (3.0.0 did). So on macOS the system's own list
+    is loaded as well. SSL_CERT_FILE, if set, still applies, through the defaults.
+    """
+    global _TLS
+    if _TLS is None:
+        ctx = ssl.create_default_context()
+        if sys.platform == "darwin" and os.path.exists(MAC_CERTS):
+            ctx.load_verify_locations(cafile=MAC_CERTS)
+        _TLS = ctx
+    return _TLS
+
+
+def certificates_found():
+    """How many trusted certificate authorities connections are checked against."""
+    return tls_context().cert_store_stats()["x509_ca"]
+
+
+def _certificate_failure(e):
+    """True when a connection failed because the server's certificate could not be checked."""
+    reason = getattr(e, "reason", e)
+    return isinstance(reason, ssl.SSLCertVerificationError) or "CERTIFICATE_VERIFY_FAILED" in str(e)
+
+
+CERTIFICATE_HELP = (
+    "Qualtrics' certificate could not be checked, so the program refused the connection. "
+    "This is a fault in the program on this computer, not in the network or the settings: "
+    "send this message to whoever looks after the program.")
 
 # The scopes the service account holds. Asking for one it does not hold fails the whole
 # token request, so this list is exactly what was granted — nothing speculative.
@@ -130,7 +171,7 @@ class Qualtrics:
             headers={"Content-Type": "application/x-www-form-urlencoded",
                      "Authorization": "Basic " + basic, "Accept": "application/json"})
         try:
-            with urllib.request.urlopen(req, context=ssl.create_default_context(),
+            with urllib.request.urlopen(req, context=tls_context(),
                                         timeout=self.timeout) as r:
                 payload = json.loads(r.read() or b"{}")
             self._record("POST", "/oauth2/token", r.status,
@@ -149,6 +190,8 @@ class Qualtrics:
                                  f"{raw[:400]}{hint}", status=e.code)
         except Exception as e:
             self._record("POST", "/oauth2/token", None, error=str(e))
+            if _certificate_failure(e):
+                raise QualtricsError(f"{CERTIFICATE_HELP}\n\n{self.host}: {e}") from e
             raise QualtricsError(
                 f"Could not reach Qualtrics at {self.host}.\n\n{e}\n\nCheck the network "
                 f"connection and that the data centre is right (currently "
@@ -169,7 +212,7 @@ class Qualtrics:
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, context=ssl.create_default_context(),
+            with urllib.request.urlopen(req, context=tls_context(),
                                         timeout=self.timeout) as r:
                 blob = r.read()
                 status = r.status
@@ -185,6 +228,8 @@ class Qualtrics:
                                  request_id=rid)
         except Exception as e:
             self._record(method, path, None, request=body, error=str(e))
+            if _certificate_failure(e):
+                raise QualtricsError(f"{method} {path}\n{CERTIFICATE_HELP}\n\n{e}") from e
             raise QualtricsError(f"{method} {path}\nCould not reach Qualtrics: {e}")
 
         if raw:

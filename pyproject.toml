@@ -11,7 +11,7 @@
 
 [project]
 name = "faculty-vote"
-version = "3.0.0"
+version = "3.0.1"
 description = "Runs an OSU Sociology faculty-candidate ballot in Qualtrics, counts it, and reports the result with an audit trail."
 readme = "README.md"
 authors = [{ name = "Samuel J. Clark", email = "work@samclark.net" }]

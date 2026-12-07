@@ -1,5 +1,20 @@
 # Changes
 
+## 3.0.1 — 7 December 2026
+
+- **The Mac programs could not connect to Qualtrics.** 3.0.0's Mac builds found no trusted
+  certificate authorities, so every connection failed with "unable to get local issuer
+  certificate". The builds are made from python.org's Python, which looks for them inside
+  its own installation, and the frozen program does not carry it. The program now also loads
+  macOS's own list (`/etc/ssl/cert.pem`, kept current by system updates). Windows was not
+  affected: there Python uses the Windows certificate store. Nothing new is needed on any
+  computer; the only secrets are still the Qualtrics client id and secret.
+- A certificate failure is now reported as a fault in the program, not as a network problem.
+  The program says at start-up if it finds no certificate authorities, and the self-test that
+  every build runs inside the frozen program checks that it finds them. The offline tests
+  could not catch this: they talk to the stand-in over plain HTTP.
+- Found by Sam's first live test of the released program.
+
 ## 3.0.0 — 7 December 2026
 
 The first version distributed as installers.

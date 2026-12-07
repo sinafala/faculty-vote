@@ -159,6 +159,47 @@ def main():
             check("a wrong secret is reported plainly", "client id or client secret is wrong"
                   in str(e), str(e)[:50])
         httpd4.shutdown()
+
+        print("\nChecking Qualtrics' certificate")
+        import ssl
+        import subprocess
+        import urllib.error
+        import urllib.request
+
+        import qualtrics
+        n = qualtrics.certificates_found()
+        check("connections are checked against trusted certificate authorities", n > 0,
+              f"{n}")
+        if sys.platform == "darwin":
+            # 3.0.0's frozen Mac program found no certificates where Python's defaults look.
+            # Reproduce that here, and show the program's own context still finds them.
+            probe = ("import ssl, qualtrics; "
+                     "print(ssl.create_default_context().cert_store_stats()['x509_ca'], "
+                     "qualtrics.certificates_found())")
+            env = dict(os.environ, SSL_CERT_FILE="/nonexistent", SSL_CERT_DIR="/nonexistent")
+            out = subprocess.run([sys.executable, "-c", probe], cwd=HERE, env=env,
+                                 capture_output=True, text=True, encoding="utf-8",
+                                 check=False).stdout.split()
+            check("with no certificates where Python looks (as in 3.0.0's Mac build), "
+                  "Python's defaults find none", out[:1] == ["0"], " ".join(out))
+            check("but the program still finds macOS's own list",
+                  len(out) == 2 and int(out[1]) > 0, " ".join(out))
+        real_urlopen = urllib.request.urlopen
+
+        def refuse(*a, **k):
+            raise urllib.error.URLError(ssl.SSLCertVerificationError(
+                1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get "
+                   "local issuer certificate (_ssl.c:1010)"))
+        urllib.request.urlopen = refuse
+        try:
+            Qualtrics("CID", "SECRET", "pdx1").token()
+            check("a certificate failure is reported as one", False, "no error")
+        except QualtricsError as e:
+            check("a certificate failure is reported as one, not as a network problem",
+                  "certificate could not be checked" in str(e)
+                  and "Check the network" not in str(e), str(e)[:60])
+        finally:
+            urllib.request.urlopen = real_urlopen
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

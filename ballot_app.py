@@ -130,6 +130,11 @@ class App:
 
         self.say("Enter your name and the Qualtrics credentials on the Start tab, then "
                  "either begin a new vote or open one already under way.")
+        import qualtrics as qualtrics_mod
+        if not qualtrics_mod.certificates_found():
+            self.say("WARNING: this computer offers the program no trusted certificate "
+                     "authorities, so every connection to Qualtrics will be refused. Send this "
+                     "message to whoever looks after the program.")
         self.nb.bind("<<NotebookTabChanged>>", self.tab_changed)
         self.refresh()
         if self.guide_each.get():
@@ -995,6 +1000,16 @@ def self_test(report_path=None):
                 raise AssertionError(msgs[0])
             return f"{n} entries, chain intact"
     step("the audit trail writes and verifies", write_and_verify_a_record)
+
+    def can_check_certificates():
+        # 3.0.0's Mac builds had none, and refused every connection to Qualtrics.
+        import qualtrics
+        n = qualtrics.certificates_found()
+        if not n:
+            raise AssertionError("no trusted certificate authorities: every connection to "
+                                 "Qualtrics would be refused")
+        return f"{n} trusted certificate authorities"
+    step("it can check Qualtrics' certificate", can_check_certificates)
 
     def the_guide_is_there():
         page = guide_mod.quick_guide_html()
