@@ -12,8 +12,11 @@ Nothing here imports tkinter.
 """
 import csv
 import datetime
+import io
 import os
 import shutil
+import zipfile
+from xml.etree import ElementTree
 
 import audit
 import audit_report
@@ -33,29 +36,117 @@ FIRST_KEYS = ("firstname", "first", "givenname", "forename", "given")
 LAST_KEYS = ("lastname", "last", "surname", "familyname", "family")
 
 
+#: Spreadsheet formats this program cannot read, and what to do instead.
+UNREADABLE = {".xls": "an old-style Excel workbook", ".numbers": "a Numbers spreadsheet",
+              ".ods": "an OpenDocument spreadsheet"}
+EXCEL = (".xlsx", ".xlsm")
+_X = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+_P = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+
+
 def _norm(text):
     return "".join(c for c in str(text or "").lower() if c.isalnum())
 
 
+def _csv_rows(path):
+    """A CSV file's rows as (line number, dict keyed by the first row).
+
+    UTF-8 first, with or without Excel's byte-order mark. Excel on Windows saves plain "CSV"
+    in cp1252, so that is the fallback; latin-1 reads anything that is left.
+    """
+    for encoding in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            with open(path, newline="", encoding=encoding) as fh:
+                text = fh.read()
+            break
+        except UnicodeDecodeError:
+            continue
+    try:
+        dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t")
+    except csv.Error:
+        dialect = csv.excel
+    reader = csv.DictReader(io.StringIO(text, newline=""), dialect=dialect)
+    return [(reader.line_num, row) for row in reader]
+
+
+def _column(ref):
+    """The 0-based column of a cell reference: 'A7' -> 0, 'AB12' -> 27."""
+    n = 0
+    for ch in ref:
+        if not ch.isalpha():
+            break
+        n = n * 26 + (ord(ch.upper()) - 64)
+    return n - 1
+
+
+def _xlsx_rows(path):
+    """The first worksheet of an Excel workbook as (row number, dict keyed by its first row).
+
+    Standard library only: an .xlsx file is a zip of XML parts. Cells are read as text, and
+    blank rows are skipped.
+    """
+    with zipfile.ZipFile(path) as z:
+        def part(name):
+            return ElementTree.fromstring(z.read(name))
+        shared = []
+        if "xl/sharedStrings.xml" in z.namelist():
+            shared = ["".join(t.text or "" for t in si.iter(_X + "t"))
+                      for si in part("xl/sharedStrings.xml").iter(_X + "si")]
+        first = part("xl/workbook.xml").find(f"{_X}sheets/{_X}sheet")
+        rid = first.get(_R + "id")
+        target = next(r.get("Target") for r in
+                      part("xl/_rels/workbook.xml.rels").iter(_P + "Relationship")
+                      if r.get("Id") == rid).lstrip("/")
+        sheet = part(target if target.startswith("xl/") else "xl/" + target)
+    table = []
+    for row in sheet.iter(_X + "row"):
+        cells, col = {}, 0
+        for c in row.iter(_X + "c"):
+            col = _column(c.get("r")) if c.get("r") else col
+            kind = c.get("t")
+            if kind == "s":
+                value = shared[int(c.findtext(_X + "v") or 0)]
+            elif kind == "inlineStr":
+                value = "".join(t.text or "" for t in c.iter(_X + "t"))
+            else:
+                value = c.findtext(_X + "v") or ""
+            cells[col] = value.strip()
+            col += 1
+        if any(cells.values()):
+            number = int(row.get("r") or len(table) + 1)
+            table.append((number, [cells.get(i, "") for i in range(max(cells) + 1)]))
+    if not table:
+        return []
+    head = table[0][1]
+    return [(n, dict(zip(head, values + [""] * (len(head) - len(values)))))
+            for n, values in table[1:]]
+
+
 def read_voters(path):
-    """Read the eligible-voter list. Accepts any sensible column headings.
+    """Read the eligible-voter list: a CSV file, or an Excel workbook (.xlsx, its first
+    sheet). Accepts any sensible column headings.
 
     Returns (people, problems). A row without a usable email address is a problem, named,
     rather than something quietly dropped — a missing voter is a missing vote.
     """
     people, problems = [], []
-    with open(path, newline="", encoding="utf-8-sig") as fh:
-        sample = fh.read(4096)
-        fh.seek(0)
-        try:
-            dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
-        except csv.Error:
-            dialect = csv.excel
-        rows = list(csv.DictReader(fh, dialect=dialect))
+    ext = os.path.splitext(path)[1].lower()
+    if ext in UNREADABLE:
+        return [], [(f"This is {UNREADABLE[ext]} ({ext}), which this program cannot read. "
+                     f"Save it as an Excel workbook (.xlsx) or as CSV, then choose that file.")]
+    try:
+        rows = _xlsx_rows(path) if ext in EXCEL else _csv_rows(path)
+    except (zipfile.BadZipFile, KeyError, StopIteration, AttributeError,
+            ElementTree.ParseError) as e:
+        kind = "an Excel workbook" if ext in EXCEL else "a CSV file"
+        return [], [(f"{os.path.basename(path)} could not be read as {kind} "
+                     f"({type(e).__name__}). Open it in Excel and save it again as .xlsx "
+                     f"or CSV.")]
     if not rows:
         return [], ["The file has no rows in it."]
     headers = {}
-    for k in rows[0]:
+    for k in rows[0][1]:
         headers.setdefault(_norm(k), k)
 
     def col(keys):
@@ -71,9 +162,9 @@ def read_voters(path):
     ecol, fcol, lcol = col(EMAIL_KEYS), col(FIRST_KEYS), col(LAST_KEYS)
     if not ecol:
         return [], [f"No email column. The headings found were: "
-                    f"{', '.join(str(h) for h in rows[0])}. One of them needs to be 'email'."]
+                    f"{', '.join(str(h) for h in rows[0][1])}. One of them needs to be 'email'."]
     seen = set()
-    for i, row in enumerate(rows, start=2):
+    for i, row in rows:
         email = (row.get(ecol) or "").strip()
         if not email:
             problems.append(f"Row {i}: no email address — skipped.")
@@ -130,12 +221,22 @@ class VoteRun:
         return self.s.can(step)
 
     def next_step(self):
-        """The step the operator should take next, and what it will do."""
+        """The step the operator should take next, and what it will do.
+
+        Some steps may be repeated (check the ballot again, count again), so the next step is
+        the first allowed one not yet taken; a tied result calls for its revote before the
+        record is sealed. Only when every allowed step has been taken is a repeat offered.
+        """
+        done = {h["step"] for h in self.s.meta.get("history", [])}
+        tied = (self.s.meta.get("result") or {}).get("tied")
+        if tied and not self.s.meta.get("revotes") and self.s.can("revote")[0]:
+            return "revote", session_mod.STEPS["revote"][2]
+        for step in session_mod.ORDER:
+            if step not in done and self.s.can(step)[0]:
+                return step, session_mod.STEPS[step][2]
         for step in session_mod.ORDER:
             if self.s.can(step)[0]:
                 return step, session_mod.STEPS[step][2]
-        if self.s.can("revote")[0]:
-            return "revote", session_mod.STEPS["revote"][2]
         return None, "Nothing left to do — the record is sealed."
 
     def summary(self):
@@ -173,7 +274,8 @@ class VoteRun:
         # The vote's folder holds what went in as well as what came out, so the list is
         # copied in beside the ballots rather than merely pointed at. A year later the
         # original may be anywhere, or gone.
-        kept = self.s.path("voters.csv")
+        ext = os.path.splitext(csv_path)[1].lower()
+        kept = self.s.path("voters" + (ext if ext in EXCEL else ".csv"))
         if os.path.abspath(csv_path) != os.path.abspath(kept):
             shutil.copyfile(csv_path, kept)
             self.s.log.note("copied the voter list into this vote's folder",

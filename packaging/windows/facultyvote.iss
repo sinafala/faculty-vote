@@ -37,6 +37,7 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 
 [Icons]
 Name: "{group}\Faculty Vote"; Filename: "{app}\FacultyVote.exe"
+Name: "{group}\Faculty Vote Quick Guide"; Filename: "{app}\Faculty Vote Quick Guide.html"
 Name: "{userdesktop}\Faculty Vote"; Filename: "{app}\FacultyVote.exe"; Tasks: desktopicon
 
 [Run]

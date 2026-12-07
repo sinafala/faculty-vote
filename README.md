@@ -65,11 +65,19 @@ Releases, signing and notarisation: **DISTRIBUTION.md**.
 ## Running a vote
 
 Before the day, you need three things: the Qualtrics **client id and secret** for the
-service account, the **data centre** (`pdx1` for Ohio State), and a **CSV of eligible
-voters** with an email column.
+service account, the **data centre** (`pdx1` for Ohio State), and a **list of eligible
+voters**: an Excel workbook (`.xlsx`) or a CSV file with an email column.
 
 The tabs are the vote, in order. A button is live only when its step is the one the
 procedure allows next — so the order cannot be got wrong.
+
+**The guide.** Every tab has **Guide me through this tab**: one step at a time, first what
+to prepare before the tab, then what to do on it, each marked done or "do this now" from the
+vote's own record. With **Start the guide on each tab** ticked (at the bottom of the window;
+on until turned off) it opens by itself. **Quick guide** opens the one-page summary, which
+also comes with the program (`Faculty Vote Quick Guide.html`: beside the program in the
+`.dmg`, in the Windows Start menu and in the portable zip). All of it is written in
+`guide.py`.
 
 **1 Start.** Your name — this goes on every entry in the record, and is the only place the
 person actually running the vote is written down, because Qualtrics records the service
@@ -89,10 +97,13 @@ question, then invitation-only, one-vote-per-person, anonymous, and hidden from 
 engines. **Check the ballot** reads all of that back out of Qualtrics and confirms it item
 by item. Nothing can be sent to a voter until this passes.
 
-**3 Voters.** Choose the CSV — the chooser opens in this vote's own folder. **Look at the
-file first** tells you how many it found and names every row it could not use. Then load
-them. The list is copied into the vote's folder as `voters.csv` and sealed along with
-everything else, so the record shows who was entitled to vote as well as how it went.
+**3 Voters.** Choose the list — the chooser opens in this vote's own folder. An Excel
+workbook is read from its first sheet; a CSV may be UTF-8 or what Excel on Windows saves as
+plain "CSV". An old `.xls` file must first be saved as `.xlsx`. **Look at the file first**
+tells you how many it found and names every row it could not use, by its row number. Then
+load them. The list is copied into the vote's folder as `voters.xlsx` or `voters.csv` and
+sealed along with everything else, so the record shows who was entitled to vote as well as
+how it went.
 
 **4 Run.** Open the ballot, send the invitations (each voter gets a link that works once),
 refresh the count as often as you like, and close it. Every refresh is recorded, so the file
@@ -170,6 +181,8 @@ into a git repository.
 | `cleanup_tests.py` | Deletes leftover `API ACCESS TEST` surveys. |
 | `fake_qualtrics.py` | A stand-in Qualtrics, for the offline tests. |
 | `Vote_Tally.xlsx` | For counting a vote run by hand, if the app is not used. |
+| `guide.py` | Every word of the guide and the one-page Quick Guide. |
+| `textout.py` | Printed output in UTF-8 on every system (Windows needs telling). |
 | `version.py` | The one place the version is written. |
 | `tools/build_installer.py` | Builds the program and its installer, and signs it on macOS. |
 

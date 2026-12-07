@@ -26,6 +26,12 @@ None touches the network. All must pass before a commit; CI only confirms them.
 - **The layout.** `ballot_app.py` (tkinter, no logic) → `votecontrol.py` (the steps, no
   window) → `qualtrics.py` + `session.py` + `audit.py` + `tally.py` + `report.py`. Keep logic
   out of the window: that split is what makes `test_app.py` possible.
+- **Every word of guidance is in `guide.py`** (the tabs' guides, the new-vote dialog's, and
+  the Quick Guide). A step names the session step it completes and the button or box it is
+  about; `test_gui.py` checks that both exist.
+- **Windows: name the encoding.** Every `open()`, `read_text`/`write_text` and text-mode
+  subprocess says `encoding="utf-8"`, and every script calls `textout.utf8()` before it
+  prints; `test_app.py` fails otherwise. (The first Windows build failed on this.)
 - **Never read a tkinter variable from a worker thread.** `App.work()` runs steps on a
   background thread; capture every widget value on the main thread first. (`do_invite` once
   read `self.subject` there and failed with "main thread is not in main loop".)

@@ -33,6 +33,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 import config
+import guide as guide_mod
 import session as session_mod
 import votecontrol
 from qualtrics import QualtricsError
@@ -52,7 +53,7 @@ class App:
         self.busy = False
         self.run = None                       # the VoteRun, once a vote is open
         root.title(APP)
-        root.minsize(940, 780)
+        root.minsize(940, 700)
 
         self.operator = tk.StringVar(value=config.default_operator())
         self.client_id = tk.StringVar(value=os.environ.get("QUALTRICS_CLIENT_ID", ""))
@@ -64,6 +65,11 @@ class App:
         self.voters_path = tk.StringVar()
         self.subject = tk.StringVar()
         self.from_name = tk.StringVar(value="Department of Sociology")
+        # The guide starts on each tab as it is reached unless it has been turned off, so a
+        # first-time user meets it without looking for it.
+        self.guide_each = tk.BooleanVar(value=config.get("guide", "on") != "off")
+        self.fields = {}
+        self.guides = {}
 
         # banner --------------------------------------------------------------
         top = ttk.Frame(root, padding=(12, 10, 12, 0))
@@ -85,6 +91,7 @@ class App:
             f = ttk.Frame(self.nb, padding=12)
             self.nb.add(f, text=label)
             self.tabs[key] = f
+            self.guides[key] = GuidePanel(self, f, key)      # packed first: the top of the tab
 
         self.buttons = {}
         self.build_start()
@@ -96,25 +103,42 @@ class App:
         self.build_record()
 
         box = ttk.LabelFrame(root, text="What has happened")
-        box.pack(fill="both", expand=True, padx=12, pady=(8, 4))
-        self.log = tk.Text(box, height=11, wrap="word", font=MONO)
+        self.log = tk.Text(box, height=6, wrap="word", font=MONO)
         sb = ttk.Scrollbar(box, command=self.log.yview)
         self.log.configure(yscrollcommand=sb.set)
         self.log.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
 
+        # The bottom bar, then the log, are given their room first, from the bottom up; the
+        # tabs take what is left. On a short screen the tabs' text areas shrink, rather than
+        # the buttons at the bottom falling off the window.
         bar = ttk.Frame(root)
-        bar.pack(fill="x", padx=12, pady=(0, 10))
+        bar.pack(side="bottom", fill="x", padx=12, pady=(0, 10))
+        box.pack(side="bottom", fill="both", expand=True, padx=12, pady=(8, 4))
+        self.nb.pack_forget()
+        self.nb.pack(fill="both", expand=True, padx=12)
         self.state_lbl = ttk.Label(bar, text="Ready.")
         self.state_lbl.pack(side="left")
         ttk.Button(bar, text="About", command=self.show_about).pack(side="right")
         ttk.Button(bar, text="Copy", command=self.copy_log).pack(side="right", padx=(0, 6))
         ttk.Button(bar, text="Clear", command=lambda: self.log.delete("1.0", "end")).pack(
             side="right", padx=6)
+        ttk.Button(bar, text="Quick guide", command=self.show_quick_guide).pack(
+            side="right", padx=6)
+        ttk.Checkbutton(bar, text="Start the guide on each tab", variable=self.guide_each,
+                        command=self.guide_switched).pack(side="right", padx=12)
 
         self.say("Enter your name and the Qualtrics credentials on the Start tab, then "
                  "either begin a new vote or open one already under way.")
+        self.nb.bind("<<NotebookTabChanged>>", self.tab_changed)
         self.refresh()
+        if self.guide_each.get():
+            self.guides["start"].start()
+        # A fixed starting size, no taller than the screen, so the window neither runs off a
+        # laptop's screen nor jumps in height as a guide opens and closes.
+        root.update_idletasks()
+        height = min(root.winfo_reqheight(), root.winfo_screenheight() - 100)
+        root.geometry(f"{max(root.winfo_reqwidth(), 940)}x{max(height, 700)}")
         root.after(120, self.drain)
 
     # ------------------------------------------------------------------ helpers
@@ -132,10 +156,13 @@ class App:
         f.columnconfigure(1, weight=1)
         return f
 
-    def field(self, parent, r, label, var, show=None, button=None, cmd=None, hint=None):
+    def field(self, parent, r, label, var, show=None, button=None, cmd=None, hint=None,
+              key=None):
         ttk.Label(parent, text=label).grid(row=r * 2, column=0, sticky="w", pady=4)
         e = ttk.Entry(parent, textvariable=var, show=show)
         e.grid(row=r * 2, column=1, sticky="we", pady=4, padx=6)
+        if key:
+            self.fields[key] = e
         if button:
             ttk.Button(parent, text=button, command=cmd).grid(row=r * 2, column=2, padx=4)
         if hint:
@@ -164,6 +191,48 @@ class App:
         messagebox.showinfo(f"About {version_mod.APP_NAME}", text)
         return text
 
+    # ------------------------------------------------------------------ the guide
+    def progress(self):
+        """(session steps done, the step due next), for marking the guide's steps."""
+        if self.run is None:
+            return set(), "create"
+        done = {h["step"] for h in self.run.s.meta.get("history", [])}
+        return done, self.run.next_step()[0]
+
+    def widget_for(self, key):
+        if key in self.buttons:
+            return self.buttons[key][0]
+        return self.fields.get(key)
+
+    def goto(self, tab):
+        """Go to a tab and start its guide."""
+        self.nb.select(self.tabs[tab])
+        self.guides[tab].start()
+
+    def tab_changed(self, _event=None):
+        key = self.current_tab()
+        if key and self.guide_each.get() and not self.guides[key].running:
+            self.guides[key].start()
+
+    def current_tab(self):
+        selected = self.nb.select()
+        return next((k for k, f in self.tabs.items() if str(f) == selected), None)
+
+    def guide_switched(self):
+        on = self.guide_each.get()
+        config.save(guide="on" if on else "off")
+        key = self.current_tab()
+        if on and key:
+            self.guides[key].start()
+
+    def show_quick_guide(self):
+        """Write the one-page Quick Guide beside this program's settings, and open it."""
+        path = os.path.join(config.app_dir(), "Quick Guide.html")
+        os.makedirs(config.app_dir(), exist_ok=True)
+        guide_mod.write_quick_guide(path)
+        self._open(path)
+        return path
+
     # ------------------------------------------------------------------- tabs
     def build_start(self):
         t = self.tabs["start"]
@@ -174,14 +243,15 @@ class App:
                      "each time rather than assumed.")
         g = self.grid(t)
         self.field(g, 0, "Your name", self.operator,
-                   hint="normally the department's administrative assistant")
-        self.field(g, 1, "Qualtrics client id", self.client_id)
+                   hint="normally the department's administrative assistant", key="operator")
+        self.field(g, 1, "Qualtrics client id", self.client_id, key="client_id")
         self.field(g, 2, "Qualtrics client secret", self.secret, show="•",
-                   hint="held in this window only — never written to disk")
-        self.field(g, 3, "Data centre", self.datacenter, hint="pdx1 for Ohio State")
+                   hint="held in this window only — never written to disk", key="secret")
+        self.field(g, 3, "Data centre", self.datacenter, hint="pdx1 for Ohio State",
+                   key="datacenter")
         self.field(g, 4, "Your own Qualtrics user id", self.my_user_id,
                    hint="optional — if given, each ballot is shared to your account "
-                        "automatically (looks like UR_xxxxxxxx)")
+                        "automatically (looks like UR_xxxxxxxx)", key="my_user_id")
 
         bar = ttk.Frame(t)
         bar.pack(fill="x", pady=(10, 0))
@@ -206,19 +276,20 @@ class App:
         self.button(bar, "build", "Create the ballot in Qualtrics", self.do_build, "build")
         self.button(bar, "preflight", "Check the ballot", self.do_preflight, "preflight")
         self.button(bar, "openweb", "View it in Qualtrics", self.do_open_survey)
-        self.checks = tk.Text(t, height=14, wrap="word", font=MONO)
+        self.checks = tk.Text(t, height=8, wrap="word", font=MONO)
         self.checks.pack(fill="both", expand=True, pady=(10, 0))
 
     def build_voters(self):
         t = self.tabs["voters"]
         self.head(t, "The eligible voters")
-        self.body(t, "A CSV with one row per eligible faculty member and a column of email "
-                     "addresses. Columns for first and last name are used if they are there. "
-                     "Any row without a usable address is reported rather than quietly "
-                     "dropped. The list is loaded into a contact list of its own, used for "
-                     "this vote only.")
+        self.body(t, "An Excel workbook (.xlsx) or a CSV file with one row per eligible faculty "
+                     "member and a column of email addresses. Columns for first and last name "
+                     "are used if they are there. Any row without a usable address is reported "
+                     "rather than quietly dropped. The list is loaded into a contact list of "
+                     "its own, used for this vote only.")
         g = self.grid(t)
-        self.field(g, 0, "Voter list", self.voters_path, button="Choose…", cmd=self.pick_voters)
+        self.field(g, 0, "Voter list", self.voters_path, button="Choose…", cmd=self.pick_voters,
+                   key="voters_path")
         bar = ttk.Frame(t)
         bar.pack(fill="x", pady=(8, 0))
         self.button(bar, "preview", "Look at the file first", self.do_preview)
@@ -233,8 +304,8 @@ class App:
                      "the count at any time; every refresh is written to the record, so the "
                      "file shows what was known when.")
         g = self.grid(t)
-        self.field(g, 0, "Invitation subject", self.subject)
-        self.field(g, 1, "From name", self.from_name)
+        self.field(g, 0, "Invitation subject", self.subject, key="subject")
+        self.field(g, 1, "From name", self.from_name, key="from_name")
         bar = ttk.Frame(t)
         bar.pack(fill="x", pady=(8, 0))
         self.button(bar, "open_ballot", "Open the ballot", self.do_open_ballot, "open")
@@ -259,7 +330,7 @@ class App:
         self.button(bar, "checkdata", "Look them over", self.do_check_data)
         self.button(bar, "count", "Count them", self.do_count, "count")
         self.button(bar, "openreport", "Open the written result", self.do_open_result)
-        self.result_txt = tk.Text(t, height=16, wrap="word", font=MONO)
+        self.result_txt = tk.Text(t, height=8, wrap="word", font=MONO)
         self.result_txt.pack(fill="both", expand=True, pady=(10, 0))
 
     def build_revote(self):
@@ -290,7 +361,7 @@ class App:
         self.button(bar, "archive", "Seal and verify the record", self.do_archive, "archive")
         self.button(bar, "openaudit", "Open the audit report", self.do_open_audit)
         self.button(bar, "openfolder", "Show the folder", self.do_open_folder)
-        self.rec_txt = tk.Text(t, height=16, wrap="word", font=MONO)
+        self.rec_txt = tk.Text(t, height=8, wrap="word", font=MONO)
         self.rec_txt.pack(fill="both", expand=True, pady=(10, 0))
 
     # -------------------------------------------------------------- the engine
@@ -308,13 +379,17 @@ class App:
         if r is None:
             self.title_lbl.config(text="No vote open")
             self.next_lbl.config(text="Begin a new vote, or open one already under way.")
+            self.refresh_guides()
             return
         m = r.s.meta
         self.title_lbl.config(text=f"{m['title']}  —  {', '.join(m['candidates'])}")
         step, what = r.next_step()
         where = f"Where this has got to: {m['state']}."
+        tab = guide_mod.tab_for(step)
+        on = f", on the {guide_mod.BY_TAB[tab].name} tab" if tab else ""
         self.next_lbl.config(
-            text=f"{where}   Next: {what}." if step else f"{where}   {what}")
+            text=f"{where}   Next: {what}{on}." if step else f"{where}   {what}")
+        self.refresh_guides()
         self.cand_lbl.config(
             text="Candidates: " + ", ".join(m["candidates"]) +
                  f"\nEligible to vote: {m['eligible']}    Quorum: {m['quorum']}" +
@@ -330,6 +405,12 @@ class App:
             self.revote_lbl.config(text="No revote is needed for this vote.")
         else:
             self.revote_lbl.config(text="")
+
+    def refresh_guides(self):
+        """Redraw any guide that is open, so its 'done' and 'do this now' marks stay true."""
+        for g in self.guides.values():
+            if g.running:
+                g.render(focus=False)
 
     def work(self, label, fn, then=None, needs_run=True):
         """Do something slow on a background thread, then come back to the window."""
@@ -379,7 +460,8 @@ class App:
         f = filedialog.askopenfilename(
             title="The list of eligible voters",
             initialdir=(self.run.folder if self.run else self.records.get()),
-            filetypes=[("CSV", "*.csv"), ("All files", "*.*")])
+            filetypes=[("Excel workbook or CSV", ("*.xlsx", "*.csv")),
+                       ("All files", "*.*")])
         if f:
             self.voters_path.set(f)
 
@@ -411,7 +493,7 @@ class App:
             return
         if not self.credentials_ok():
             return
-        dlg = NewVoteDialog(self.root, self.records.get())
+        dlg = NewVoteDialog(self.root, self.records.get(), guide=self.guide_each.get())
         self.root.wait_window(dlg.top)
         if not dlg.result:
             return
@@ -653,16 +735,125 @@ class App:
             webbrowser.open("file://" + path)
 
 
+class GuidePanel:
+    """A tab's guide, at the top of the tab.
+
+    Idle, it is one button: "Guide me through this tab". Running, it shows one step at a time
+    (what to prepare before the tab, then what to do on it) with Back, Next and Leave, each
+    step marked done or "do this now" from the vote's own record, and the button or box it
+    is about given the keyboard focus. Its last step offers the tab where the vote goes next.
+    The words are in guide.py.
+    """
+    BG, EDGE, INK = "#e9f5ec", "#9cc9a4", "#222222"
+
+    def __init__(self, app, parent, key):
+        self.app, self.key = app, key
+        self.g = guide_mod.BY_TAB[key]
+        self.i = -1
+        self.frame = ttk.Frame(parent)
+        self.frame.pack(fill="x", pady=(0, 8))
+        self.title_lbl = None
+        self.render()
+
+    @property
+    def running(self):
+        return self.i >= 0
+
+    def start(self):
+        done, nxt = self.app.progress()
+        self.i = guide_mod.first_step(self.g, done, nxt)
+        self.render()
+
+    def leave(self):
+        self.i = -1
+        self.render()
+
+    def back(self):
+        if self.i > 0:
+            self.i -= 1
+            self.render()
+
+    def next(self):
+        if self.i + 1 < len(self.g.steps):
+            self.i += 1
+            self.render()
+        else:
+            self.leave()
+
+    def label(self, parent, text, **kw):
+        kw.setdefault("fg", self.INK)
+        lbl = tk.Label(parent, text=text, bg=self.BG, justify="left", anchor="w", **kw)
+        lbl.pack(anchor="w", fill="x")
+        return lbl
+
+    def render(self, focus=True):
+        for w in self.frame.winfo_children():
+            w.destroy()
+        self.title_lbl = None
+        if not self.running:
+            ttk.Button(self.frame, text="▶  Guide me through this tab",
+                       command=self.start).pack(anchor="e")
+            return
+        n, s = len(self.g.steps), self.g.steps[self.i]
+        done, nxt = self.app.progress()
+        mark = {"done": "   ✓ done", "next": "   ← do this now",
+                "": ""}[guide_mod.status(s, done, nxt)]
+        box = tk.Frame(self.frame, bg=self.BG, highlightbackground=self.EDGE,
+                       highlightthickness=1, padx=12, pady=8)
+        box.pack(fill="x")
+        when = "before you use this tab" if s.before else "on this tab"
+        top = tk.Frame(box, bg=self.BG)
+        top.pack(fill="x")
+        self.title_lbl = tk.Label(top, text=s.title + mark, bg=self.BG, fg=NAVY,
+                                  font=("", 13, "bold"), anchor="w")
+        self.title_lbl.pack(side="left")
+        tk.Label(top, text=f"Guide: the {self.g.name} tab — step {self.i + 1} of {n}, {when}",
+                 bg=self.BG, fg="#555555").pack(side="right")
+        self.label(box, s.text, wraplength=820).pack_configure(pady=(2, 6))
+        bar = tk.Frame(box, bg=self.BG)
+        bar.pack(anchor="w", fill="x")
+        self.back_btn = ttk.Button(bar, text="Back", command=self.back)
+        self.back_btn.pack(side="left")
+        if self.i == 0:
+            self.back_btn.state(["disabled"])
+        last = self.i + 1 == n
+        self.next_btn = ttk.Button(bar, text="Finish" if last else "Next", command=self.next)
+        self.next_btn.pack(side="left", padx=6)
+        ttk.Button(bar, text="Leave the guide", command=self.leave).pack(side="left")
+        where = guide_mod.tab_for(nxt)
+        self.goto_btn = None
+        if last and where and where != self.key:
+            self.goto_btn = ttk.Button(
+                bar, text=f"Go to the {guide_mod.BY_TAB[where].name} tab ▸",
+                command=lambda: self.app.goto(where))
+            self.goto_btn.pack(side="right")
+        widget = self.app.widget_for(s.points_to) if s.points_to else None
+        if focus and widget is not None and self.app.current_tab() == self.key:
+            widget.focus_set()
+
+
 class NewVoteDialog:
     """The folder for this vote, its title, the candidates, and the size of the electorate."""
 
-    def __init__(self, parent, suggest_parent=""):
+    def __init__(self, parent, suggest_parent="", guide=False):
         self.result = None
         self.suggest_parent = suggest_parent
         self.top = tk.Toplevel(parent)
         self.top.title("Begin a new vote")
         self.top.transient(parent)
         self.top.grab_set()
+        self.guide_box = None
+        if guide:                                     # what goes in each box (guide.py)
+            bg = GuidePanel.BG
+            self.guide_box = tk.Frame(self.top, bg=bg, highlightbackground=GuidePanel.EDGE,
+                                      highlightthickness=1, padx=12, pady=8)
+            self.guide_box.pack(fill="x", padx=16, pady=(16, 0))
+            tk.Label(self.guide_box, text="Guide: what goes in each box", bg=bg, fg=NAVY,
+                     font=("", 13, "bold"), anchor="w").pack(anchor="w", fill="x")
+            for s in guide_mod.NEW_VOTE:
+                tk.Label(self.guide_box, text=f"{s.title}: {s.text}", bg=bg,
+                         fg=GuidePanel.INK, wraplength=560, justify="left",
+                         anchor="w").pack(anchor="w", fill="x", pady=(2, 0))
         f = ttk.Frame(self.top, padding=16)
         f.pack(fill="both", expand=True)
         f.columnconfigure(1, weight=1)
@@ -804,6 +995,14 @@ def self_test(report_path=None):
                 raise AssertionError(msgs[0])
             return f"{n} entries, chain intact"
     step("the audit trail writes and verifies", write_and_verify_a_record)
+
+    def the_guide_is_there():
+        page = guide_mod.quick_guide_html()
+        missing = [g.name for g in guide_mod.GUIDES if g.name not in page]
+        if missing:
+            raise AssertionError(f"the Quick Guide lacks {', '.join(missing)}")
+        return f"{len(guide_mod.GUIDES)} tabs, {guide_mod.quick_guide_words()} words"
+    step("the guide and the Quick Guide are there", the_guide_is_there)
 
     out = {"program": version_mod.APP_NAME, "version": version_mod.__version__,
            "python": sys.version.split()[0], "platform": sys.platform,

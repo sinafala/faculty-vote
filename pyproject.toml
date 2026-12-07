@@ -39,7 +39,7 @@ groups = ["build"]
 [tool.setuptools]
 py-modules = ["ballot_app", "votecontrol", "qualtrics", "session", "audit",
               "audit_report", "verify_audit", "config", "tally", "report", "version",
-              "textout"]
+              "textout", "guide"]
 
 [build-system]
 requires = ["setuptools>=77"]    # 77 for the SPDX licence expression above

@@ -12,9 +12,16 @@ rule the faculty adopted, and seals a record anyone can verify afterwards.
 
 On a Mac, the Apple menu › About This Mac says which chip you have.
 
+## Getting started
+
+`Faculty Vote Quick Guide.html` is the one-page guide: beside the program in the `.dmg`, in
+the Windows Start menu, and in the portable zip. In the program, every tab has **Guide me
+through this tab**, and the guide opens by itself on each tab until you turn it off.
+
 ## Installing
 
-**macOS.** Open the `.dmg` and drag "Faculty Vote" into Applications. The program is signed
+**macOS.** Open the `.dmg` and drag "Faculty Vote" into Applications (macOS 11 or later on Apple
+silicon; 10.13 or later on Intel). The program is signed
 with the author's Apple Developer ID and notarised by Apple, so macOS asks only once whether
 to open an application downloaded from the internet. Click Open.
 

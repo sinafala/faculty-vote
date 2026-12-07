@@ -43,16 +43,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import version as V                                                      # noqa: E402
+import guide                                                             # noqa: E402
 
 NAME, SLUG = V.APP_NAME, V.SLUG
 BUILD = ROOT / "build"
 DIST = ROOT / "dist"
+#: The one-page guide shipped beside the program (made from guide.py).
+QUICK_GUIDE = "Faculty Vote Quick Guide.html"
 #: The first four bytes of a Mach-O file: 32- and 64-bit, either byte order, and universal.
 MACHO_MAGIC = {bytes.fromhex(m) for m in
                ("feedface", "feedfacf", "cefaedfe", "cffaedfe", "cafebabe", "bebafeca")}
 #: The modules the window imports indirectly; PyInstaller is told about each by name.
 HIDDEN = ["audit", "audit_report", "config", "qualtrics", "report", "session", "tally",
-          "verify_audit", "votecontrol", "version"]
+          "verify_audit", "votecontrol", "version", "guide", "textout"]
 #: The notary credentials in the environment, by form, in the order preferred. A form is used
 #: only when every one of its variables is set; with none set, a keychain profile is used.
 NOTARY_ENV = {"api-key": ("APPLE_API_KEY_PATH", "APPLE_API_KEY_ID", "APPLE_API_ISSUER"),
@@ -175,7 +178,8 @@ def check_shipped(folder: Path) -> list[str]:
         if not p.is_file():
             continue
         name = p.name.lower()
-        if name in ("responses.csv", "voters.csv", "audit.jsonl", "session.json"):
+        if name in ("responses.csv", "voters.csv", "voters.xlsx", "audit.jsonl",
+                    "session.json"):
             problems.append(f"a vote's own file is in the build: {p.relative_to(folder)}")
         if name.endswith((".p12", ".p8", ".cer")) or name == "config.json":
             problems.append(f"credential-shaped file in the build: {p.relative_to(folder)}")
@@ -380,6 +384,7 @@ def _dmg(app: Path, out: Path, readme: str) -> Path:
         (stage / "Applications").symlink_to("/Applications")
         (stage / "READ ME FIRST.txt").write_text(
             readme.format(name=NAME, version=V.__version__), encoding="utf-8", newline="\n")
+        guide.write_quick_guide(stage / QUICK_GUIDE)      # beside the app, not inside it
         dmg = out / f"{SLUG}-{V.__version__}-macos-{_arch()}.dmg"
         dmg.unlink(missing_ok=True)
         subprocess.run(["hdiutil", "create", "-volname", NAME, "-srcfolder", str(stage),
@@ -391,6 +396,7 @@ def _dmg(app: Path, out: Path, readme: str) -> Path:
 
 def _windows(folder: Path, out: Path, icon: Path) -> list[Path]:
     made = []
+    guide.write_quick_guide(folder / QUICK_GUIDE)       # in the zip and the installer
     portable = out / f"{SLUG}-{V.__version__}-windows-{_arch()}-portable.zip"
     with zipfile.ZipFile(portable, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for p in sorted(folder.rglob("*")):

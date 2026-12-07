@@ -81,6 +81,40 @@ def voters_csv(path, rows=None, header="email,firstName,lastName"):
     return path
 
 
+def xlsx_file(path, rows, shared=True):
+    """A minimal Excel workbook, written by hand: its text in a shared-strings table (as Excel
+    writes it) or inline (as some other programs do). An empty row is left blank in the
+    sheet, and the third column is skipped (cells A, B, D), as a sheet with a gap would be."""
+    import zipfile
+    from xml.sax.saxutils import escape
+    ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    strings, xml_rows = [], []
+    for r, values in enumerate(rows, start=1):
+        cells = []
+        for col, v in zip("ABD", values):
+            if shared:
+                strings.append(v)
+                cells.append(f'<c r="{col}{r}" t="s"><v>{len(strings) - 1}</v></c>')
+            else:
+                cells.append(f'<c r="{col}{r}" t="inlineStr"><is><t>{escape(v)}</t></is></c>')
+        if cells:
+            xml_rows.append(f'<row r="{r}">{"".join(cells)}</row>')
+    rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("xl/workbook.xml", f'<workbook {ns} xmlns:r="{rel}"><sheets>'
+                   '<sheet name="Faculty" sheetId="1" r:id="rId1"/></sheets></workbook>')
+        z.writestr("xl/_rels/workbook.xml.rels",
+                   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/'
+                   'relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml" '
+                   f'Type="{rel}/worksheet"/></Relationships>')
+        z.writestr("xl/worksheets/sheet1.xml",
+                   f'<worksheet {ns}><sheetData>{"".join(xml_rows)}</sheetData></worksheet>')
+        if shared:
+            z.writestr("xl/sharedStrings.xml", f'<sst {ns}>' + "".join(
+                f"<si><t>{escape(s)}</t></si>" for s in strings) + "</sst>")
+    return path
+
+
 def run_vote(tmp, export, title, mode="good", operator=ADMIN, eligible=25):
     """Everything the operator would click, in order."""
     url, httpd = fake_qualtrics.serve(0, mode, os.path.join(HERE, "practice", export))
@@ -114,6 +148,8 @@ def main():
         check("it names a winner", res["order"][0] == "Ana Rivera",
               " > ".join(res["order"]))
         check("no revote is needed", not r.needs_revote())
+        check("next, it says, is to seal the record (not to count again)",
+              r.next_step()[0] == "archive", r.next_step()[0])
         r.share_back("UR_testOperator01")
         out = r.archive()
         check("the record seals", r.state == "archived", r.state)
@@ -136,7 +172,11 @@ def main():
         r2, httpd2 = run_vote(tmp, "export_3_tie_revote_needed.csv", "Tied vote")
         check("the tie is recognised", r2.needs_revote(),
               r2.s.meta["result"].get("status", "")[:46])
+        check("next, it says, is the revote (before sealing)", r2.next_step()[0] == "revote",
+              r2.next_step()[0])
         child = r2.start_revote()
+        check("once the revote has started, next is to seal the parent",
+              r2.next_step()[0] == "archive", r2.next_step()[0])
         check("the revote carries only the tied candidates",
               child.s.meta["candidates"] == r2.s.meta["result"]["tied"][0],
               ", ".join(child.s.meta["candidates"]))
@@ -226,6 +266,57 @@ def main():
         check("a file with no email column says so", not people and "email" in probs[0],
               probs[0][:48])
 
+        print("\nReading an Excel workbook, and CSV as Excel saves it")
+        sheet = [["Last Name", "First Name", "E-mail"], ["Rivera", "Ana", "ana@osu.edu"], [],
+                 ["Wu", "Chen", "not-an-email"], ["Osei", "Ben", "ben@osu.edu"]]
+        for shared, how in ((True, "shared strings, as Excel writes"),
+                            (False, "inline strings, as other programs write")):
+            x = xlsx_file(os.path.join(tmp, f"list-{shared}.xlsx"), sheet, shared=shared)
+            people, probs = read_voters(x)
+            check(f"a workbook reads ({how})",
+                  [p_["email"] for p_ in people] == ["ana@osu.edu", "ben@osu.edu"]
+                  and people[0]["firstName"] == "Ana", f"{people[:1]}")
+            check(f"its bad row is named by its row in the sheet ({how})",
+                  len(probs) == 1 and probs[0].startswith("Row 4:"), "; ".join(probs))
+        people, probs = read_voters(os.path.join(HERE, "practice", "example_voter_list.xlsx"))
+        check("the example workbook (made by openpyxl) reads, accents and all",
+              len(people) == 6 and any(p_["firstName"] == "Zoë" for p_ in people)
+              and not probs, f"{len(people)}")
+
+        p = os.path.join(tmp, "windows-excel.csv")
+        with open(p, "w", encoding="cp1252", newline="") as fh:
+            fh.write("Email,First,Last\r\njnunez@osu.edu,José,Núñez\r\n")
+        people, probs = read_voters(p)
+        check("a CSV saved by Excel on Windows (cp1252) reads, accents and all",
+              people and people[0]["firstName"] == "José" and people[0]["lastName"] == "Núñez",
+              f"{people[:1]}")
+
+        p = os.path.join(tmp, "old.xls")
+        with open(p, "wb") as fh:
+            fh.write(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+        people, probs = read_voters(p)
+        check("an old .xls file is refused, saying what to do",
+              not people and ".xlsx" in probs[0] and "CSV" in probs[0], probs[0][:60])
+        p = os.path.join(tmp, "broken.xlsx")
+        with open(p, "wb") as fh:
+            fh.write(b"this is not a workbook")
+        people, probs = read_voters(p)
+        check("a damaged workbook says so", not people and "could not be read" in probs[0],
+              probs[0][:60])
+
+        url6, httpd6 = fake_qualtrics.serve(
+            0, "good", os.path.join(HERE, "practice", "export_1_clear_winner.csv"))
+        r6 = VoteRun.start(os.path.join(tmp, "records"), "From Excel", NAMES, 2, ADMIN,
+                           "CID", "SECRET", "pdx1", url6)
+        r6.build()
+        r6.preflight()
+        added, _ = r6.load_voters(os.path.join(tmp, "list-True.xlsx"))
+        check("a workbook loads into Qualtrics", added == 2, f"{added}")
+        check("the workbook is kept with the vote, as .xlsx",
+              os.path.exists(r6.s.path("voters.xlsx"))
+              and not os.path.exists(r6.s.path("voters.csv")))
+        httpd6.shutdown()
+
         # -------------------------------------- one folder holds the whole vote
         print("\nThe operator nominates one folder, and everything lives in it")
         url5, httpd5 = fake_qualtrics.serve(
@@ -244,7 +335,10 @@ def main():
               os.path.exists(os.path.join(nominated, "eligible faculty.csv")))
         r5.build()
         r5.preflight()
+        check("once the ballot has passed its check, next is the voters (not checking again)",
+              r5.next_step()[0] == "load_voters", r5.next_step()[0])
         r5.load_voters(os.path.join(nominated, "eligible faculty.csv"))
+        check("then opening the ballot", r5.next_step()[0] == "open", r5.next_step()[0])
         check("the voter list is kept with the vote",
               os.path.exists(r5.s.path("voters.csv")))
         r5.open_ballot()

@@ -89,11 +89,67 @@ def main():
     def live(key):
         return "disabled" not in str(app.buttons[key][0].state())
 
+    def guide_text(key):
+        """Everything the tab's guide panel shows, as one string."""
+        out = []
+
+        def walk(w):
+            for c in w.winfo_children():
+                try:
+                    out.append(str(c.cget("text")))
+                except tk.TclError:
+                    pass
+                walk(c)
+        walk(app.guides[key].frame)
+        return " | ".join(out)
+
     try:
         print("\nBefore a vote is open")
         check("no step button is live",
               not any(live(k) for k, (_, s) in app.buttons.items() if s))
         check("the banner says so", "No vote open" in app.title_lbl.cget("text"))
+
+        print("\nThe guide, before a vote is open")
+        import guide as guide_mod
+        import session as session_mod
+        pump()
+        g = app.guides["start"]
+        n_start = len(guide_mod.BY_TAB["start"].steps)
+        check("it starts by itself on the Start tab, at the beginning", g.running and g.i == 0,
+              f"step {g.i}")
+        check("it says which step of how many, and that this one is to prepare",
+              f"step 1 of {n_start}, before you use this tab" in guide_text("start"),
+              guide_text("start")[:70])
+        check("Back is not offered on the first step", "disabled" in str(g.back_btn.state()))
+        g.next()
+        g.next()
+        pump()
+        check("Next moves on, to what is done on the tab",
+              g.i == 2 and "Type your name" in guide_text("start") and "on this tab"
+              in guide_text("start"), guide_text("start")[:80])
+        check("the box it is about has the keyboard focus",
+              root.focus_lastfor() is app.fields["operator"], str(root.focus_lastfor()))
+        g.back()
+        check("Back goes back", g.i == 1)
+        while g.i < n_start - 1:
+            g.next()
+        pump()
+        check("beginning the vote is marked as the thing to do now",
+              "Begin the vote   ← do this now" in guide_text("start"))
+        check("the last step finishes", "Finish" in guide_text("start"))
+        g.leave()
+        pump()
+        check("Leave closes it, leaving the button to start it again",
+              not g.running and "Guide me through this tab" in guide_text("start"))
+        check("every step points at a box or button that exists",
+              all(app.widget_for(s.points_to) is not None
+                  for t in guide_mod.GUIDES for s in t.steps if s.points_to),
+              ", ".join(s.points_to for t in guide_mod.GUIDES for s in t.steps
+                        if s.points_to and app.widget_for(s.points_to) is None))
+        check("every step it marks is a step of the procedure",
+              all(s.step in session_mod.STEPS for t in guide_mod.GUIDES for s in t.steps
+                  if s.step))
+        check("every tab has a guide", set(guide_mod.BY_TAB) == set(app.tabs))
 
         print("\nBeginning a vote")
         app.operator.set(ADMIN)
@@ -114,12 +170,31 @@ def main():
         settle()
         check("the ballot is built", app.run.state == "built", app.run.state)
         check("opening the ballot is still locked", not live("open_ballot"))
+        check("the banner names the tab where the next step is",
+              "on the Build tab" in app.next_lbl.cget("text"), app.next_lbl.cget("text"))
+        app.guides["build"].start()
+        pump()
+        check("the Build tab's guide opens at the step due next",
+              "Check the ballot   ← do this now" in guide_text("build"),
+              guide_text("build")[:90])
+        app.guides["build"].back()
+        pump()
+        check("and marks the step already taken as done",
+              "Create the ballot   ✓ done" in guide_text("build"))
 
         app.do_preflight()
         settle()
         check("the checks are shown on screen", "ok" in app.checks.get("1.0", "end"))
         check("the ballot passed", app.run.state == "preflighted", app.run.state)
         check("now the voters can be loaded", live("loadvoters"))
+        check("and the banner moves on to them (not to checking again)",
+              "on the Voters tab" in app.next_lbl.cget("text"), app.next_lbl.cget("text"))
+        app.nb.select(app.tabs["voters"])
+        pump()
+        check("arriving at a tab starts its guide, at what to prepare",
+              app.guides["voters"].running and app.guides["voters"].i == 0
+              and "Prepare the voter list" in guide_text("voters")
+              and ".xlsx" in guide_text("voters"), guide_text("voters")[:80])
 
         v = os.path.join(tmp, "voters.csv")
         with open(v, "w", encoding="utf-8") as fh:
@@ -159,6 +234,20 @@ def main():
         check("they are counted", app.run.state == "counted", app.run.state)
         check("the result appears on screen",
               "Ana Rivera" in app.result_txt.get("1.0", "end"))
+        gr = app.guides["result"]
+        gr.start()
+        while gr.i < len(gr.g.steps) - 1:
+            gr.next()
+        pump()
+        check("the Result tab's last step offers the tab where the vote goes next",
+              gr.goto_btn is not None and "Record" in gr.goto_btn.cget("text"),
+              gr.goto_btn.cget("text") if gr.goto_btn else "none")
+        gr.goto_btn.invoke()
+        pump()
+        check("and goes there, with that tab's guide open",
+              app.current_tab() == "rec" and app.guides["rec"].running
+              and "Seal and verify the record   ← do this now" in guide_text("rec"),
+              guide_text("rec")[:80])
 
         app.do_archive()
         settle()
@@ -195,12 +284,45 @@ def main():
         d2.cands[1].set("B")
         d2.ok()
         check("it refuses a folder that already holds a vote", d2.result is None)
+        d3 = ballot_app.NewVoteDialog(root, tmp, guide=True)
         pump()
-        for x in (d, d2):
+        shown = " ".join(c.cget("text") for c in d3.guide_box.winfo_children())
+        check("with the guide on, it says what goes in each box",
+              all(s.title in shown for s in guide_mod.NEW_VOTE), shown[:60])
+        check("with the guide off, it does not", d.guide_box is None)
+        pump()
+        for x in (d, d2, d3):
             try:
                 x.top.destroy()
             except Exception:
                 pass
+
+        print("\nTurning the guide off, and the Quick Guide")
+        app.guide_each.set(False)
+        app.guide_switched()
+        check("turning it off is remembered", config.get("guide") == "off",
+              str(config.get("guide")))
+        app.guides["run"].leave()
+        app.nb.select(app.tabs["run"])
+        pump()
+        check("with it off, arriving at a tab does not start its guide",
+              not app.guides["run"].running)
+        check("the button to start it is still there",
+              "Guide me through this tab" in guide_text("run"))
+        app.guide_each.set(True)
+        app.guide_switched()
+        pump()
+        check("turning it on starts the guide of the tab in view",
+              app.guides["run"].running and config.get("guide") == "on")
+        opened = []
+        app._open = opened.append
+        qg = app.show_quick_guide()
+        with open(qg, encoding="utf-8") as fh:
+            page = fh.read()
+        check("the Quick guide button writes the guide and opens it",
+              opened == [qg] and all(t.name in page for t in guide_mod.GUIDES), qg)
+        check("the Quick Guide is short enough for one page",
+              guide_mod.quick_guide_words() <= 500, f"{guide_mod.quick_guide_words()} words")
 
         print("\nThe About box")
         shown = []

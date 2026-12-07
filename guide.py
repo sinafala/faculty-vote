@@ -1,0 +1,270 @@
+"""
+guide.py — what the person running a vote does, step by step: the one place for that text.
+
+The window shows it tab by tab (a "Guide me through this tab" button on each tab, and a box
+to have each tab's guide start as it is reached), the "Begin a new vote" dialog shows its
+part, and the one-page Quick Guide shipped with the program is made from it. So the three
+always agree. Nothing here imports tkinter.
+
+A step is a short title (the Quick Guide's line) and a sentence or two. It may name the
+session step it completes (session.STEPS), so the guide can mark it done or next from the
+vote's own record, and the button or box it is about (a key of the window's buttons or
+fields), which the window points to. A step marked `before` is something to prepare before
+the tab is used: the voter list before the Voters tab, the credentials before the Start tab.
+"""
+from __future__ import annotations
+
+import html
+from dataclasses import dataclass
+
+import version
+
+
+@dataclass(frozen=True)
+class Step:
+    title: str
+    text: str
+    step: str | None = None          # the session step this completes
+    points_to: str | None = None     # the window's button or field this is about
+    before: bool = False             # to prepare before using the tab
+
+
+@dataclass(frozen=True)
+class TabGuide:
+    tab: str                         # the window's key for the tab
+    name: str                        # as the tab is labelled, without its number
+    steps: tuple
+
+
+GUIDES = (
+    TabGuide("start", "Start", (
+        Step("Get the Qualtrics client id and secret",
+             "They come from the department's Qualtrics administrator and let this program "
+             "act for the department's Qualtrics account. Keep them private: the program "
+             "holds them only while it is open, and never writes them down.", before=True),
+        Step("Have ready what the vote needs",
+             "The candidates' names as they should appear on the ballot; how many faculty may "
+             "vote; the voter list (the Voters tab says how to make it); and a new, empty "
+             "folder for this vote's records, somewhere that is backed up.", before=True),
+        Step("Type your name",
+             "It goes on every entry in the record as the person running the vote.",
+             points_to="operator"),
+        Step("Enter the client id and secret",
+             "Paste them into their two boxes. The data centre stays pdx1. Your own Qualtrics "
+             "user id is optional: with it, each ballot is shared to your account.",
+             points_to="client_id"),
+        Step("Check the connection",
+             "Click Check the connection. The box at the bottom of the window should say the "
+             "credentials are good.", points_to="check"),
+        Step("Begin the vote",
+             "Click Begin a new vote… and fill in the folder, the vote's name, the candidates "
+             "and how many may vote. To carry on with a vote already started, click Open a "
+             "vote already under way… instead.", step="create", points_to="new"),
+    )),
+    TabGuide("build", "Build", (
+        Step("Create the ballot",
+             "Click Create the ballot in Qualtrics. It makes the survey: a Yes/No/Abstain "
+             "question for each candidate and one ranking question, with the security "
+             "settings applied.", step="build", points_to="build"),
+        Step("Check the ballot",
+             "Click Check the ballot. Every line should say ok. If one fails it says which: "
+             "put it right in Qualtrics and check again. Nothing reaches any voter until "
+             "this passes.", step="preflight", points_to="preflight"),
+        Step("Look at it, if you like",
+             "View it in Qualtrics opens the ballot in your browser. Change nothing there "
+             "unless a check asked you to.", points_to="openweb"),
+    )),
+    TabGuide("voters", "Voters", (
+        Step("Prepare the voter list",
+             "An Excel workbook (.xlsx) or a CSV file with one row for each faculty member "
+             "who may vote, and a column headed Email. Columns for first and last name are "
+             "used if they are there. Each voter once, and nobody else. Keep it in this "
+             "vote's folder. An old .xls file must first be saved as .xlsx.", before=True),
+        Step("Choose the file",
+             "Click Choose… and pick the list.", points_to="voters_path"),
+        Step("Look at it first",
+             "Click Look at the file first. The box at the bottom says how many voters it "
+             "found and names any row it cannot use. The number should be how many may vote.",
+             points_to="preview"),
+        Step("Load the voters",
+             "Click Load them into Qualtrics. They go into a contact list kept for this vote "
+             "only.", step="load_voters", points_to="loadvoters"),
+    )),
+    TabGuide("run", "Run", (
+        Step("Tell the faculty",
+             "Agree when the vote opens and closes, and tell the faculty to expect an email "
+             "from Qualtrics with their own link to the ballot. Outlook may mark it as from "
+             "outside the university.", before=True),
+        Step("Open the ballot",
+             "Check the invitation's subject and from name, then click Open the ballot. It "
+             "is live, but nobody has a link yet.", step="open", points_to="open_ballot"),
+        Step("Send the invitations",
+             "Click Send the invitations and confirm. Each voter is emailed a link that "
+             "works once. This cannot be undone.", step="invite", points_to="invite"),
+        Step("Watch the count",
+             "Click Refresh the count whenever you like. It shows how many have voted and "
+             "whether the quorum is met.", points_to="progress"),
+        Step("Close the ballot",
+             "At the agreed time, click Close the ballot. Anyone who has not voted can no "
+             "longer do so.", step="close", points_to="close"),
+    )),
+    TabGuide("result", "Result", (
+        Step("Download the ballots",
+             "Click Download the ballots. The file is kept read-only, exactly as Qualtrics "
+             "sent it.", step="download", points_to="download"),
+        Step("Look them over, if you like",
+             "Look them over reports anything unusual in the ballots, such as an empty one.",
+             points_to="checkdata"),
+        Step("Count them",
+             "Click Count them. The result appears below, by the rule the faculty adopted.",
+             step="count", points_to="count"),
+        Step("Read the result",
+             "Open the written result gives the version to circulate. If it says a revote is "
+             "needed, the Revote tab is next; otherwise the Record tab.",
+             points_to="openreport"),
+    )),
+    TabGuide("revote", "Revote", (
+        Step("Only if the result asks for one",
+             "A revote is needed only when candidates are level on all three tests. The "
+             "Result tab says so when it happens.", before=True),
+        Step("Start the revote",
+             "Click Start the revote. It is a new ballot between the tied candidates, kept "
+             "inside this vote's folder.", step="revote", points_to="revote"),
+        Step("Run it like the first",
+             "Go through the Build, Voters, Run and Result tabs again for the revote. The "
+             "same voter list can be used."),
+    )),
+    TabGuide("rec", "Record", (
+        Step("Seal and verify the record",
+             "Click Seal and verify the record. It must say VERIFIED.", step="archive",
+             points_to="archive"),
+        Step("Read the audit report",
+             "Open the audit report shows every action, who took it and when.",
+             points_to="openaudit"),
+        Step("Keep the folder",
+             "The vote's folder is the evidence. Copy it somewhere that is backed up, as it "
+             "is, and change nothing in it.", points_to="openfolder"),
+    )),
+)
+
+#: The "Begin a new vote" dialog's part.
+NEW_VOTE = (
+    Step("Folder", "A new, empty folder for this vote, somewhere that is backed up. "
+                   "Everything about the vote is kept there."),
+    Step("Name", "What the vote is called. Voters see it in the email's subject."),
+    Step("Candidates", "One per line, as they should appear on the ballot: two to six."),
+    Step("How many may vote", "The number of eligible faculty; the quorum is worked out from "
+                              "it. It should match the voter list."),
+)
+
+#: The Quick Guide's last section.
+GOOD_TO_KNOW = (
+    ("The buttons light up in order. A step taken out of order is refused, and the refusal "
+     "is itself recorded."),
+    ("Everything is written to the vote's folder as it happens. To carry on another day, or "
+     "on another computer, use Open a vote already under way… on the Start tab."),
+    ("If anything goes wrong, the box at the bottom of the window says what. The Copy button "
+     "copies it, to send to whoever looks after the program."),
+    ("In the program, Guide me through this tab (on every tab) explains each step in turn. "
+     "With Start the guide on each tab ticked, at the bottom of the window, it opens by "
+     "itself."),
+)
+
+BY_TAB = {g.tab: g for g in GUIDES}
+#: The tab where each session step is taken.
+TAB_OF_STEP = {s.step: g.tab for g in GUIDES for s in g.steps if s.step}
+
+
+def status(step, done, next_step):
+    """'done', 'next' or '' for a step, from the session steps done and the one due next."""
+    if step.step is None:
+        return ""
+    if step.step in done and step.step != next_step:
+        return "done"
+    return "next" if step.step == next_step else ""
+
+
+def first_step(guide, done, next_step):
+    """Where a tab's guide opens: at its start while nothing on the tab is done (so what to
+    prepare comes first); then at the step due next, if it is on this tab; otherwise just
+    after the last step done."""
+    finished = [i for i, s in enumerate(guide.steps) if s.step and s.step in done]
+    if not finished:
+        return 0
+    for i, s in enumerate(guide.steps):
+        if s.step and s.step == next_step:
+            return i
+    return min(finished[-1] + 1, len(guide.steps) - 1)
+
+
+def tab_for(next_step):
+    """The tab where the next session step is taken (None when nothing is left)."""
+    return TAB_OF_STEP.get(next_step)
+
+
+# ------------------------------------------------------------------- the Quick Guide
+def quick_guide_html():
+    """The one-page Quick Guide, as a self-contained HTML page (prints on one page)."""
+    e = html.escape
+    before = [s for g in GUIDES for s in g.steps if s.before and g.tab != "revote"]
+    out = [f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>{e(version.APP_NAME)} — Quick Guide</title>
+<style>
+  body {{ font: 10.5pt/1.38 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+         color: #222; max-width: 46em; margin: 1.6em auto; padding: 0 1em; }}
+  h1 {{ font-size: 16pt; color: #1f3864; margin: 0 0 .1em; }}
+  h2 {{ font-size: 11.5pt; color: #1f3864; margin: 1.1em 0 .3em;
+        border-bottom: 1px solid #ccd; padding-bottom: .1em; }}
+  .sub {{ color: #666; margin: 0 0 .8em; }}
+  ul, ol {{ margin: .2em 0; padding-left: 1.4em; }}
+  li {{ margin: .15em 0; }}
+  .tab {{ font-weight: 600; color: #1f3864; }}
+  .note {{ color: #555; font-size: 9.5pt; margin-top: 1.2em; }}
+  @page {{ margin: 1.4cm; }}
+  @media print {{ body {{ margin: 0; }} }}
+</style></head><body>
+<h1>{e(version.APP_NAME)} — Quick Guide</h1>
+<p class="sub">Version {e(version.__version__)}. Running a faculty-candidate vote, start to
+finish. The program's tabs follow the same order, and only the next button you may use is
+live.</p>
+<h2>Before the day</h2>
+<ul>"""]
+    for s in before:
+        out.append(f"<li><b>{e(s.title)}.</b> {e(s.text)}</li>")
+    out.append("</ul>\n<h2>On the day, tab by tab</h2>\n<ol>")
+    for n, g in enumerate(GUIDES, start=1):
+        steps = [s.title for s in g.steps if not s.before]
+        extra = " <i>(only if the result asks for one)</i>" if g.tab == "revote" else ""
+        out.append(f'<li><span class="tab">{e(g.name)}:</span> '
+                   f'{e(" · ".join(steps))}.{extra}</li>')
+    out.append("</ol>\n<h2>Good to know</h2>\n<ul>")
+    for line in GOOD_TO_KNOW:
+        out.append(f"<li>{e(line)}</li>")
+    out.append(f'</ul>\n<p class="note">{e(version.APP_NAME)} {e(version.__version__)} · '
+               f'{e(version.REPOSITORY)}</p>\n</body></html>\n')
+    return "\n".join(out)
+
+
+def quick_guide_words():
+    """How many words the Quick Guide's text has (it must fit on one page)."""
+    import re
+    text = re.sub(r"<style>.*?</style>|<[^>]+>", " ", quick_guide_html(), flags=re.DOTALL)
+    return len(html.unescape(text).split())
+
+
+def write_quick_guide(path):
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(quick_guide_html())
+    return path
+
+
+if __name__ == "__main__":
+    import sys
+
+    import textout
+    textout.utf8()
+    if len(sys.argv) > 1:
+        print(write_quick_guide(sys.argv[1]))
+    else:
+        print(f"{quick_guide_words()} words")

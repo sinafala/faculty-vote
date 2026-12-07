@@ -9,6 +9,7 @@ sessions/
 *.jsonl
 responses*.csv
 voters*.csv
+voters*.xlsx
 
 # Builds
 build/

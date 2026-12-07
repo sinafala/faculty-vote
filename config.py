@@ -21,7 +21,8 @@ import json
 import os
 
 FILENAME = "config.json"
-KEYS = ("operator_name", "sessions_root", "datacenter", "my_user_id")
+#: guide is "on" or "off": whether the guide starts on each tab as it is reached.
+KEYS = ("operator_name", "sessions_root", "datacenter", "my_user_id", "guide")
 
 
 def app_dir():
