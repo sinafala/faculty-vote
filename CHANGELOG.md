@@ -1,6 +1,6 @@
 # Changes
 
-## 3.0.0 — not yet released
+## 3.0.0 — 7 December 2026
 
 The first version distributed as installers.
 
