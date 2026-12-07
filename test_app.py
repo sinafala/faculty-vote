@@ -37,6 +37,42 @@ def check(label, ok, detail=""):
     return ok
 
 
+def unnamed_encodings():
+    """Every place in the program's Python that reads or writes text without naming an
+    encoding, as 'file:line'. Windows would use cp1252 there, which has no arrows, ticks or
+    many names' letters (the first Windows build failed on exactly this)."""
+    import ast
+    import subprocess
+    found = []
+    files = subprocess.run(["git", "ls-files", "*.py"], cwd=HERE, capture_output=True,
+                           text=True, encoding="utf-8", check=False).stdout.split()
+    if not files:                                     # not a git checkout: every .py file
+        files = [os.path.relpath(os.path.join(b, f), HERE) for b, _, fs in os.walk(HERE)
+                 for f in fs if f.endswith(".py")]
+    for name in files:
+        with open(os.path.join(HERE, name), encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
+        for c in ast.walk(tree):
+            if not isinstance(c, ast.Call) or any(k.arg == "encoding" for k in c.keywords):
+                continue
+            f = c.func
+            if isinstance(f, ast.Name) and f.id == "open":
+                mode = c.args[1] if len(c.args) > 1 else next(
+                    (k.value for k in c.keywords if k.arg == "mode"), None)
+                text_mode = mode is None or (isinstance(mode, ast.Constant)
+                                             and "b" not in str(mode.value))
+            elif isinstance(f, ast.Attribute) and f.attr in ("read_text", "write_text"):
+                text_mode = True
+            elif isinstance(f, ast.Attribute) and f.attr == "run" and any(
+                    k.arg in ("text", "universal_newlines") for k in c.keywords):
+                text_mode = True                      # subprocess.run(..., text=True)
+            else:
+                continue
+            if text_mode:
+                found.append(f"{name}:{c.lineno}")
+    return found
+
+
 def voters_csv(path, rows=None, header="email,firstName,lastName"):
     rows = rows if rows is not None else [
         f"voter{i}@osu.edu,Voter,Number{i}" for i in range(1, 26)]
@@ -65,6 +101,8 @@ def run_vote(tmp, export, title, mode="good", operator=ADMIN, eligible=25):
 
 
 def main():
+    import textout
+    textout.utf8()
     tmp = tempfile.mkdtemp(prefix="apptest_")
     config.app_dir = lambda: os.path.join(tmp, "settings")
     try:
@@ -87,7 +125,7 @@ def main():
             check(f"the record contains {f}", os.path.exists(r.s.path(f)))
         check("the ballots are read-only",
               oct(os.stat(r.s.path("responses.csv")).st_mode)[-3:] == "444")
-        blob = open(r.s.path("audit.jsonl")).read()
+        blob = open(r.s.path("audit.jsonl"), encoding="utf-8").read()
         check("no secret reached the record", "SECRET" not in blob and "FAKE-TOKEN" not in blob)
         check("the operator is named throughout",
               all(e["operator_name"] == ADMIN for e in r.s.log.entries()))
@@ -239,6 +277,11 @@ def main():
         check("the newest is first", rows[0]["created"] >= rows[-1]["created"])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+    print("\nWindows: every text file names its encoding")
+    bad = unnamed_encodings()
+    check("no open(), read_text, write_text or text-mode subprocess without an encoding",
+          not bad, ", ".join(bad[:8]) + (" …" if len(bad) > 8 else ""))
 
     print(f"\n{PASSED} passed, {FAILED} failed")
     return 1 if FAILED else 0

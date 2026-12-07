@@ -72,6 +72,8 @@ def bearer():
 
 
 def main():
+    import textout
+    textout.utf8()
     ap = argparse.ArgumentParser()
     ap.add_argument("--delete", action="store_true",
                     help="actually delete; without it, only list")

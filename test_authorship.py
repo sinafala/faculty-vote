@@ -42,6 +42,8 @@ def flat(text):
 
 
 def main():
+    import textout
+    textout.utf8()
     print("\npyproject.toml")
     py = read("pyproject.toml")
     person = f'{{ name = "{V.AUTHOR}", email = "{V.AUTHOR_EMAIL}" }}'

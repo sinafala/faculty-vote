@@ -206,6 +206,8 @@ DEMO = """id,yes_Ana,rank_Ana,yes_Ben,rank_Ben,yes_Cruz,rank_Cruz
     + "".join(f"v{17+i},Y,2,Y,3,Y,1\n" for i in range(8))
 
 if __name__ == "__main__":
+    import textout
+    textout.utf8()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("csv", nargs="?", help="ballot CSV")
     ap.add_argument("--eligible", type=int, help="number of eligible faculty not on leave or recused")

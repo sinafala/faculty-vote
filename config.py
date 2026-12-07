@@ -87,6 +87,8 @@ def remember_operator(name):
 
 
 def main():
+    import textout
+    textout.utf8()
     print(f"settings file: {config_path()}")
     data = load()
     if not data:

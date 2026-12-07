@@ -38,6 +38,8 @@ def client(tmp, mode="good", export="export_1_clear_winner.csv"):
 
 
 def main():
+    import textout
+    textout.utf8()
     tmp = tempfile.mkdtemp(prefix="qtest_")
     names = ["Ana Rivera", "Ben Osei", "Chen Wu"]
     try:
@@ -118,7 +120,7 @@ def main():
         httpd.shutdown()
 
         print("\nThe audit log")
-        blob = open(log.path).read()
+        blob = open(log.path, encoding="utf-8").read()
         entries = log.entries()
         check("every call is logged", len(entries) > 25, f"{len(entries)} entries")
         check("the client secret is never written", "SECRET" not in blob)

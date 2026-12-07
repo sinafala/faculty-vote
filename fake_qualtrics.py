@@ -267,6 +267,8 @@ def serve(port=0, mode="good", export_csv=None):
 
 
 if __name__ == "__main__":
+    import textout
+    textout.utf8()
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8099
     mode = sys.argv[2] if len(sys.argv) > 2 else "good"
     csv_path = sys.argv[3] if len(sys.argv) > 3 else "practice/export_1_clear_winner.csv"

@@ -189,6 +189,8 @@ Secrets are never written to this log.
 
 
 def main():
+    import textout
+    textout.utf8()
     if len(sys.argv) < 2:
         print(__doc__)
         return 2

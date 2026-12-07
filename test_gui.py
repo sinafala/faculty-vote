@@ -44,6 +44,8 @@ def check(label, ok, detail=""):
 
 
 def main():
+    import textout
+    textout.utf8()
     tmp = tempfile.mkdtemp(prefix="guitest_")
     config.app_dir = lambda: os.path.join(tmp, "settings")
     url, httpd = fake_qualtrics.serve(

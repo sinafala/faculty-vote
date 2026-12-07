@@ -203,6 +203,8 @@ def record(capability, ok, detail="", advice=""):
 
 
 def main():
+    import textout
+    textout.utf8()
     global BASE, LOG, TOKEN, DC, BEARER, OAUTH_URL
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -223,7 +225,7 @@ def main():
     BASE = root if root.endswith("/API/v3") else root + "/API/v3"
     OAUTH_URL = (root[: -len("/API/v3")] if root.endswith("/API/v3") else root) + "/oauth2/token"
     if a.log:
-        LOG = open(a.log, "a")
+        LOG = open(a.log, "a", encoding="utf-8")
     log({"method": "RUN", "path": BASE, "status": None,
          "request": {"datacenter": DC or "(base-url override)",
                      "auth": "oauth" if oauth else "api-token"}})

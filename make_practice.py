@@ -28,7 +28,7 @@ VOTERS = [
 def write_voters():
     for fn, rows in (("voters_practice.csv", VOTERS),
                      ("voters_practice_rank_vote.csv", VOTERS[:15])):
-        with open(f"{OUT}/{fn}", "w", newline="") as fh:
+        with open(f"{OUT}/{fn}", "w", newline="", encoding="utf-8") as fh:
             w = csv.writer(fh)
             w.writerow(["email", "firstName", "lastName"])
             for first, last in rows:
@@ -65,9 +65,9 @@ def export_rows(cands, ballots, seed):
 
 
 def write_scenario(tag, cands, ballots, seed=1):
-    with open(f"{OUT}/export_{tag}.csv", "w", newline="") as fh:
+    with open(f"{OUT}/export_{tag}.csv", "w", newline="", encoding="utf-8") as fh:
         csv.writer(fh).writerows(export_rows(cands, ballots, seed))
-    with open(f"{OUT}/tallypy_{tag}.csv", "w", newline="") as fh:
+    with open(f"{OUT}/tallypy_{tag}.csv", "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow([f"{p}_{c.split()[0]}" for c in cands for p in ("yes", "rank")])
         for yes, rank in ballots:

@@ -190,7 +190,8 @@ def run_self_test(program: Path, out: Path) -> dict:
     """Run the built program's own self-test and keep its report."""
     report = out / "self-test.json"
     done = subprocess.run([str(program), "--self-test", "--report", str(report)],
-                          capture_output=True, text=True, timeout=300)
+                          capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=300)
     if done.returncode != 0:
         raise RuntimeError(f"the built program's self-test failed:\n"
                            f"{(done.stdout + done.stderr).strip()[:2000]}")
@@ -221,7 +222,8 @@ def mac_signing(environ: Mapping[str, str] | None = None) -> MacSigning:
         identity_from = "the environment (APPLE_SIGN_IDENTITY)"
     else:
         found = subprocess.run(["security", "find-identity", "-v", "-p", "codesigning"],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True,
+                               encoding="utf-8", errors="replace")
         for line in found.stdout.splitlines():
             if "Developer ID Application" in line:
                 identity = line.split('"')[1]
@@ -272,7 +274,8 @@ def sign_app(app: Path, identity: str) -> int:
     files = signing_order(app)
     for i in range(0, len(files), 40):
         done = subprocess.run(_codesign(identity) + [str(p) for p in files[i:i + 40]],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
         if done.returncode != 0:
             raise RuntimeError(f"codesign failed ({done.returncode}):\n{done.stderr.strip()}")
     subprocess.run(_codesign(identity) + [str(app)], check=True)
@@ -285,7 +288,8 @@ def _notarytool(command: list[str], auth: tuple[str, ...], *, json_out: bool = F
     """The command line can hold credentials, so it is never shown — not here, and not by
     subprocess, whose check=True would repeat it in the error."""
     done = subprocess.run(["xcrun", "notarytool", *command, *auth],
-                          stdout=subprocess.PIPE if json_out else None, text=True)
+                          stdout=subprocess.PIPE if json_out else None, text=True,
+                          encoding="utf-8", errors="replace")
     said = (done.stdout or "").strip()
     result = None
     if json_out:
@@ -328,7 +332,8 @@ def check_notarised_app(dmg: Path) -> str:
                     "-mountpoint", str(mount)], check=True, capture_output=True)
     try:
         done = subprocess.run(["spctl", "-a", "-t", "exec", "-vv", str(mount / f"{NAME}.app")],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
     finally:
         subprocess.run(["hdiutil", "detach", str(mount)], check=True, capture_output=True)
         if mount.exists():

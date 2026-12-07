@@ -233,6 +233,8 @@ def verify_session(folder, depth=0, collected=None):
 
 
 def main():
+    import textout
+    textout.utf8()
     if len(sys.argv) < 2:
         print(__doc__)
         return 2

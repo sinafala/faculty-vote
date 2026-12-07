@@ -55,8 +55,8 @@ def build_session(root, export, title="Test vote", candidates=None, eligible=25,
     a = tally.analyze(*tally.read_qualtrics(open(s.path("responses.csv"),
                                                  encoding="utf-8-sig"), quiet=True))
     txt, html = report.build_report(s.path("responses.csv"), eligible=eligible, title=title)
-    open(s.path("result.txt"), "w").write(txt)
-    open(s.path("result.html"), "w").write(html)
+    open(s.path("result.txt"), "w", encoding="utf-8").write(txt)
+    open(s.path("result.html"), "w", encoding="utf-8").write(html)
     s.record_result(a, report.status_line(a), [s.path("result.txt"), s.path("result.html")])
     if archive:
         s.archive()
@@ -66,11 +66,13 @@ def build_session(root, export, title="Test vote", candidates=None, eligible=25,
 def verify(folder):
     """Run the verifier as a separate process, the way an auditor would."""
     r = subprocess.run([sys.executable, os.path.join(HERE, "verify_audit.py"), folder],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.returncode, r.stdout + r.stderr
 
 
 def main():
+    import textout
+    textout.utf8()
     tmp = tempfile.mkdtemp(prefix="ballotverify_")
     # Keep the tests out of the real settings file: creating a session remembers the
     # operator's name, and a test run must not change what the app offers next time.
@@ -150,22 +152,22 @@ def main():
                   "" if hit else f"exit {code}; expected {expect!r}")
 
         def edit_log_value(f):
-            lines = open(f.path("audit.jsonl")).read().splitlines()
+            lines = open(f.path("audit.jsonl"), encoding="utf-8").read().splitlines()
             e = json.loads(lines[3]); e["summary"] = "something else"
             lines[3] = json.dumps(e, ensure_ascii=False)
-            open(f.path("audit.jsonl"), "w").write("\n".join(lines) + "\n")
+            open(f.path("audit.jsonl"), "w", encoding="utf-8").write("\n".join(lines) + "\n")
 
         def delete_log_line(f):
-            lines = open(f.path("audit.jsonl")).read().splitlines()
+            lines = open(f.path("audit.jsonl"), encoding="utf-8").read().splitlines()
             del lines[4]
-            open(f.path("audit.jsonl"), "w").write("\n".join(lines) + "\n")
+            open(f.path("audit.jsonl"), "w", encoding="utf-8").write("\n".join(lines) + "\n")
 
         def rehash_after_edit(f):
-            lines = open(f.path("audit.jsonl")).read().splitlines()
+            lines = open(f.path("audit.jsonl"), encoding="utf-8").read().splitlines()
             e = json.loads(lines[3]); e["summary"] = "something else"
             e.pop("hash"); e["hash"] = audit.digest(e)
             lines[3] = json.dumps(e, ensure_ascii=False)
-            open(f.path("audit.jsonl"), "w").write("\n".join(lines) + "\n")
+            open(f.path("audit.jsonl"), "w", encoding="utf-8").write("\n".join(lines) + "\n")
 
         def unlock(p):
             """A forger would of course remove the read-only flag first."""
@@ -178,13 +180,13 @@ def main():
 
         def edit_a_vote(f):
             p = unlock(f.path("responses.csv"))
-            rows = open(p).read().splitlines()
+            rows = open(p, encoding="utf-8").read().splitlines()
             rows[4] = rows[4].replace("Yes", "No", 1)
-            open(p, "w").write("\n".join(rows) + "\n")
+            open(p, "w", encoding="utf-8").write("\n".join(rows) + "\n")
 
         def rewrite_result(f):
-            txt = open(f.path("result.txt")).read().replace("Ana Rivera", "Chen Wu")
-            open(f.path("result.txt"), "w").write(txt)
+            txt = open(f.path("result.txt"), encoding="utf-8").read().replace("Ana Rivera", "Chen Wu")
+            open(f.path("result.txt"), "w", encoding="utf-8").write(txt)
 
         def swap_ballots_and_relock(f):
             """The careful forger: swap the file, then restore the read-only flag."""
@@ -207,7 +209,7 @@ def main():
         f = build_session(d, "export_1_clear_winner.csv", "Liar", archive=False)
         # Rewrite the logged result to name the wrong winner, re-hashing the whole chain so
         # the chain itself is perfectly consistent. Only re-counting can catch this.
-        lines = open(f.path("audit.jsonl")).read().splitlines()
+        lines = open(f.path("audit.jsonl"), encoding="utf-8").read().splitlines()
         out_lines, prev = [], audit.GENESIS
         for ln in lines:
             e = json.loads(ln)
@@ -218,10 +220,10 @@ def main():
             e["hash"] = audit.digest(e)
             prev = e["hash"]
             out_lines.append(json.dumps(e, ensure_ascii=False))
-        open(f.path("audit.jsonl"), "w").write("\n".join(out_lines) + "\n")
-        meta = json.load(open(f.path("session.json")))
+        open(f.path("audit.jsonl"), "w", encoding="utf-8").write("\n".join(out_lines) + "\n")
+        meta = json.load(open(f.path("session.json"), encoding="utf-8"))
         meta["result"]["order"] = ["Chen Wu", "Ana Rivera"]
-        json.dump(meta, open(f.path("session.json"), "w"), indent=2)
+        json.dump(meta, open(f.path("session.json"), "w", encoding="utf-8"), indent=2)
         code, out = verify(f.folder)
         check("the forged chain still looks intact", "PASS 1. audit chain" in out)
         check("but the recount exposes the false result", "FAIL 5. recount" in out, f"exit {code}")
@@ -280,7 +282,7 @@ def main():
         print("\nA forged name does not survive verification")
         df = os.path.join(tmp, "fakename")
         ff = build_session(df, "export_1_clear_winner.csv", "Fake name")
-        lines = open(ff.path("audit.jsonl")).read().splitlines()
+        lines = open(ff.path("audit.jsonl"), encoding="utf-8").read().splitlines()
         out_lines, prev = [], audit.GENESIS
         for i, ln in enumerate(lines):
             en = json.loads(ln)
@@ -291,7 +293,7 @@ def main():
             en["hash"] = audit.digest(en)
             prev = en["hash"]
             out_lines.append(json.dumps(en, ensure_ascii=False))
-        open(ff.path("audit.jsonl"), "w").write("\n".join(out_lines) + "\n")
+        open(ff.path("audit.jsonl"), "w", encoding="utf-8").write("\n".join(out_lines) + "\n")
         code, out = verify(ff.folder)
         check("the re-hashed chain still looks intact", "PASS 1. audit chain" in out)
         check("but the unrecorded change of hands is caught",
@@ -304,7 +306,7 @@ def main():
         f2.log.api("POST", "/oauth2/token", 200,
                    request={"client_secret": "TOPSECRET", "grant_type": "client_credentials"},
                    response={"access_token": "ALSOSECRET", "scope": "read:surveys"})
-        blob = open(f2.path("audit.jsonl")).read()
+        blob = open(f2.path("audit.jsonl"), encoding="utf-8").read()
         check("the client secret is not in the log", "TOPSECRET" not in blob)
         check("the bearer token is not in the log", "ALSOSECRET" not in blob)
         check("the harmless parts are kept", "client_credentials" in blob)

@@ -819,6 +819,8 @@ def self_test(report_path=None):
 
 def main():
     # The build runs the finished program this way to prove it works before it is wrapped up.
+    import textout
+    textout.utf8()
     if "--self-test" in sys.argv:
         where = None
         if "--report" in sys.argv:

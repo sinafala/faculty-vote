@@ -188,6 +188,6 @@ def write_report(path, outdir, **kw):
     text, doc = build_report(path, **kw)
     t = os.path.join(outdir, "result.txt")
     h = os.path.join(outdir, "result.html")
-    open(t, "w").write(text)
-    open(h, "w").write(doc)
+    open(t, "w", encoding="utf-8").write(text)
+    open(h, "w", encoding="utf-8").write(doc)
     return t, h, text
