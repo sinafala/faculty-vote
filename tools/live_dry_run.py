@@ -144,9 +144,25 @@ def main():
 
         sid = run.s.meta["survey_id"]
         definition = run.q.call("GET", f"/survey-definitions/{sid}")
+        time.sleep(0 if a.stand_in else 5)        # a moment for the survey just opened
+
+        def record(b):
+            # Qualtrics sometimes answers a valid request with its own internal error
+            # (500 SRA_4, seen live on 7 December 2026); the same request a run earlier had
+            # gone through. Here, and only here, try again. A duplicate would show: the
+            # export is checked for exactly three ballots.
+            for attempt in range(1, 4):
+                try:
+                    return run.q.submit_test_ballot(sid, ballot_values(definition, b))
+                except QualtricsError as e:
+                    if (e.status or 0) >= 500 and attempt < 3:
+                        print(f"       Qualtrics answered {e.status} {e.code or ''}; trying "
+                              f"again in 10 seconds")
+                        time.sleep(10)
+                        continue
+                    raise
         for i, b in enumerate(BALLOTS, start=1):
-            step(f"record test ballot {i} through the API",
-                 lambda b=b: run.q.submit_test_ballot(sid, ballot_values(definition, b)))
+            step(f"record test ballot {i} through the API", lambda b=b: record(b))
 
         def held_by_qualtrics():
             # Qualtrics files ballots made through the API as "generated" (test), not as a
@@ -174,7 +190,7 @@ def main():
             assert len(ballots) + len(left_out) == len(BALLOTS), (
                 f"the export has {len(ballots) + len(left_out)} responses, not {len(BALLOTS)}")
             return len(ballots), left_out
-        counted, left_out = step("the export holds the three ballots", statuses)
+        counted, _ = step("the export holds the three ballots", statuses)
         step("count them (the program's own count)", run.count)
         want = expected()
 
