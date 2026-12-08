@@ -47,6 +47,15 @@ None touches the network. All must pass before a commit; CI only confirms them.
   `tally.py`, `session.py` or `audit.py`, run `test_audit.py`: its eight forgery attempts
   include one that rewrites the result and recomputes the whole hash chain, caught only by
   the independent recount.
+- **Ballots are anonymous, and a finished vote leaves nothing in Qualtrics** (Sam, 8 December
+  2026). Never request, store or log anything that could link a ballot to a person: no
+  names or addresses with ballots, no IP addresses, no times of voting, no per-voter status
+  from Qualtrics, and no sharing of a ballot with anyone. Sealing the record deletes the
+  survey and the voter list from Qualtrics, and nothing is sealed if that fails; keep it so.
+- **Only what has been sent to Qualtrics is proven.** The stand-in accepts what it is told
+  to; 3.0.1's ranking question passed every offline test and Qualtrics refused it. After
+  changing any request, Sam runs `tools/live_dry_run.py` (it needs the credentials), and
+  `qualtrics.py`'s opening comment says exactly what has been proven live.
 - **Vote folders are evidence.** `responses.csv` is made read-only on download. Nothing may
   edit it, and no vote folder, voter list or signing file may ever be committed.
 - **Authorship lives in `version.py`.** Change it there; `test_authorship.py` checks the rest.
