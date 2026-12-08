@@ -14,7 +14,10 @@ request body is how 3.0.1's ranking question failed):
   invitations, sharing, export and deletion.
 - 7 December 2026, tools/probe_ranking.py: the ranking question (Rank Order, radio buttons).
   Until then it had only met the stand-in, which accepted a definition Qualtrics refuses.
-- Not yet proven live: a whole vote through the program (the live dry run will be).
+- 7 December 2026, tools/live_dry_run.py: a whole vote through the program (build, check,
+  voters, open, three ballots through the API, close, download, count, seal, verify), and
+  the export's shape for those ballots, which Qualtrics marks "Imported". Not covered: the
+  invitation email and the voting page, which only a person's test can show.
 Where Qualtrics needs a retry (survey indexing lag on export) that is built in, because it
 is not an error, it is how the service behaves.
 

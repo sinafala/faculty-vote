@@ -1,5 +1,32 @@
 # Changes
 
+## 3.0.2 — 7 December 2026
+
+Found by Sam's live test of 3.0.1, and by the first live dry run.
+
+- **The ballot could not be built.**
+  - Qualtrics refused the ranking question (`QMST_1`). It was sent as Rank Order with the
+    "SAVR" selector and Answers, which that question type does not take.
+  - Nothing had sent it to Qualtrics before: `api_check.py` only ever made a
+    multiple-choice question, and the stand-in accepted anything.
+  - It is now Rank Order with radio buttons, so a voter may still leave a candidate
+    unranked. `tools/probe_ranking.py` proved Qualtrics accepts that definition.
+  - The stand-in now refuses what Qualtrics refuses.
+- **Previews and test responses are never counted.**
+  - Nothing read the export's Status column, so a preview of the ballot would have been
+    counted as a vote.
+  - Only respondents' ballots count now. Anything else is listed as not counted, in the
+    check before counting and in the written result.
+  - The verifier's recount leaves out the same responses.
+- **The progress count reported test responses as "part-way through".** It now calls them
+  test responses, not counted.
+- **The live dry run, `tools/live_dry_run.py`,** runs a whole vote through the program
+  against live Qualtrics, with no window. It passed every step on 7 December 2026.
+- **Notarisation is retried:** the build submits again if Apple has not answered in five
+  minutes.
+- **The About box and `CITATION.cff`** say "every software development decision is the
+  author's".
+
 ## 3.0.1 — 7 December 2026
 
 - **The Mac programs could not connect to Qualtrics.** 3.0.0's Mac builds found no trusted

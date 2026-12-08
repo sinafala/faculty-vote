@@ -108,8 +108,17 @@ printed, logged or kept.
    gh workflow run release.yml -R sinafala/faculty-vote -f macos=true   # and both Macs
    ```
    Download each run's artefacts and open its `build-report-*.json` even when the run is green.
-2. Update `version.py` and `pyproject.toml` together; run the five test files; commit.
-3. Tag the release commit and push the tag:
+2. **Run the live dry run** whenever a release changes anything that talks to Qualtrics.
+   It's a whole vote through the program against live Qualtrics, with no window. Sam runs
+   it, because it needs the credentials:
+   ```bash
+   ~/.venvs/faculty-vote/bin/python tools/live_dry_run.py --folder "<a new folder>"
+   ```
+   The offline tests meet only the stand-in. 3.0.1's ranking question passed every one of
+   them, and Qualtrics refused it.
+3. Update `version.py`, `pyproject.toml` and `CITATION.cff` together; run every test file;
+   commit.
+4. Tag the release commit and push the tag:
    ```bash
    git tag -a v3.0.0 -m "Faculty Vote 3.0.0"
    git push origin v3.0.0
@@ -168,5 +177,8 @@ start it without Sam saying so.
       box, checked by `test_authorship.py`
 - [x] The workflow follows the Actions rules: tags and by hand only, `concurrency`,
       `timeout-minutes` on every job, macOS opt-in on a run by hand
-- [ ] An app-specific password, the `.p12`, and `tools/apple_secrets.sh` run
-- [ ] A rehearsal run before the first real tag
+- [x] An app-specific password, the `.p12`, and `tools/apple_secrets.sh` run (7 December 2026)
+- [x] A rehearsal run before the first real tag (7 December 2026)
+- [x] A whole vote through the program against live Qualtrics: `tools/live_dry_run.py`,
+      7 December 2026, all steps; the invitation email and the voting page are left to a
+      person's test
