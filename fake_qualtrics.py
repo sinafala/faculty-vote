@@ -246,6 +246,18 @@ class H(BaseHTTPRequestHandler):
                 "email": "ASC-SOC-Qualtrics@osu.edu",
                 "userName": "asc-soc-qualtrics@osu.edu#osu"}})
 
+        if p == "/API/v3/surveys":                # every survey the account holds
+            return self._send(200, {"result": {"nextPage": None, "elements": [
+                {"id": sid, "name": s["name"], "isActive": s["active"],
+                 "lastModified": "2026-12-08T00:00:00Z"}
+                for sid, s in STATE["surveys"].items()]}})
+
+        m = re.match(r"^/API/v3/directories/([^/]+)/mailinglists$", p)
+        if m:                                     # every contact list in the directory
+            return self._send(200, {"result": {"nextPage": None, "elements": [
+                {"mailingListId": lid, "name": v["name"]}
+                for lid, v in STATE["lists"].items() if v["directory"] == m.group(1)]}})
+
         if p == "/API/v3/directories":
             return self._send(200, {"result": {"elements": [
                 {"directoryId": "POOL_other", "isDefault": False, "name": "Something else"},
