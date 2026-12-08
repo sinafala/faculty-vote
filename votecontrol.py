@@ -36,6 +36,27 @@ FIRST_KEYS = ("firstname", "first", "givenname", "forename", "given")
 LAST_KEYS = ("lastname", "last", "surname", "familyname", "family")
 
 
+#: Columns taken out of the ballots before they are stored. The times (when each ballot was
+#: started and submitted) could be matched against Qualtrics' invitation records, so no copy
+#: of them is kept. Identifying columns appear only if anonymising failed; they are removed
+#: too, and their presence is recorded as a problem.
+TIME_COLUMNS = ("StartDate", "EndDate", "RecordedDate", "Duration (in seconds)")
+
+
+def strip_columns(src, dst, drop):
+    """Copy a Qualtrics export (three header rows, then ballots) without the named columns.
+    Returns the names of those that were there."""
+    with open(src, newline="", encoding="utf-8-sig") as fh:
+        rows = list(csv.reader(fh))
+    header = rows[0] if rows else []
+    keep = [i for i, c in enumerate(header) if c not in drop]
+    with open(dst, "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        for r in rows:
+            w.writerow([r[i] if i < len(r) else "" for i in keep])
+    return [c for c in header if c in drop]
+
+
 #: Spreadsheet formats this program cannot read, and what to do instead.
 UNREADABLE = {".xls": "an old-style Excel workbook", ".numbers": "a Numbers spreadsheet",
               ".ods": "an OpenDocument spreadsheet"}
@@ -341,21 +362,51 @@ class VoteRun:
         return after
 
     def download(self):
+        """Download the ballots, take out their times (and any identifying column), and store
+        them, read-only. The download itself is a temporary file, deleted at once."""
         self.s.require("download")
         tmp = self.s.path("_download.csv")
-        path, n = self.q.export_responses(self.s.meta["survey_id"], tmp)
-        self.s.record_responses(path)
+        kept = self.s.path("_ballots.csv")
         try:
-            os.remove(tmp)
-        except OSError:
-            pass
+            self.q.export_responses(self.s.meta["survey_id"], tmp)
+            removed = strip_columns(tmp, kept,
+                                    TIME_COLUMNS + tuple(report.IDENTIFIER_COLUMNS))
+            identifiers = [c for c in removed if c in report.IDENTIFIER_COLUMNS]
+            if identifiers:
+                self.s.meta["identifiers_removed"] = identifiers
+                self.s.log.problem(
+                    "the download carried voter identifiers, so anonymising was not on; they "
+                    "were removed before the ballots were stored", columns=identifiers)
+            self.s.log.note("before storing the ballots, removed their times (when each was "
+                            "started and submitted)" + (" and voter identifiers"
+                                                         if identifiers else ""),
+                            removed=removed)
+            self.s.record_responses(kept)
+        finally:
+            for p in (tmp, kept):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+        n = os.path.getsize(self.s.path("responses.csv"))
         self.s.complete("download", bytes=n)
         return self.s.path("responses.csv"), n
 
+    def export_checks(self):
+        """The checks on the stored ballots, with the one the stored file cannot show: voter
+        identifiers found in the download (they were removed before storing)."""
+        checks = report.check_export(self.s.path("responses.csv"), self.s.meta["eligible"])
+        found = self.s.meta.get("identifiers_removed")
+        if found:
+            checks.insert(0, ("PROBLEM", "The download carried voter identifiers ("
+                              + ", ".join(found) + "), so Anonymize responses was not on when "
+                              "these ballots were cast and the ballot was not secret. They were "
+                              "removed before the ballots were stored."))
+        return checks
+
     def check_data(self):
         """Look at the downloaded ballots before counting them."""
-        path = self.s.path("responses.csv")
-        checks = report.check_export(path, self.s.meta["eligible"])
+        checks = self.export_checks()
         self.s.log.note("checked the downloaded ballots", checks=checks)
         return checks
 
@@ -366,7 +417,8 @@ class VoteRun:
         a = tally.analyze(names, rows)
         txt, html = report.build_report(path, eligible=self.s.meta["eligible"],
                                         title=self.s.meta["title"],
-                                        survey_id=self.s.meta.get("survey_id"))
+                                        survey_id=self.s.meta.get("survey_id"),
+                                        checks=self.export_checks())
         for name, data in (("result.txt", txt), ("result.html", html)):
             with open(self.s.path(name), "w", encoding="utf-8") as fh:
                 fh.write(data)
@@ -385,24 +437,65 @@ class VoteRun:
                       base_url=self.q._base_url or None)
         return run
 
-    def share_back(self, user_id):
-        """Give the operator's own Qualtrics account access to the ballot."""
-        if not user_id:
-            return None
-        self.q.share_with(self.s.meta["survey_id"], user_id)
-        self.s.log.action("shared the ballot back to the operator's Qualtrics account",
-                          recipient=user_id)
-        return user_id
+    def remove_from_qualtrics(self):
+        """Delete this vote's survey (its ballots and invitation records) and its contact list
+        (the voter list) from Qualtrics, and those of any revote whose ballots are already
+        downloaded. The ballots are kept, as downloaded, in each vote's own folder.
+
+        A survey whose ballots have not been downloaded is never deleted. Something already
+        gone from Qualtrics counts as deleted. Each deletion is written to its own vote's
+        record. Raises QualtricsError if a deletion fails: the caller does not seal.
+        """
+        sessions = [self.s]
+        for child in self.s.meta.get("revotes", []):
+            folder = os.path.join(self.s.folder, child)
+            if os.path.exists(os.path.join(folder, "session.json")):
+                sessions.append(Session.load(folder, operator_name=self.s.operator_name))
+        done = []
+        for s in sessions:
+            m = s.meta
+            if m.get("state") not in ("downloaded", "counted", "archived"):
+                continue                                  # its ballots are not safe yet
+            for key, what, fn in (
+                    ("survey_id", "the ballot (the survey)",
+                     lambda m=m: self.q.delete_survey(m["survey_id"])),
+                    ("mailing_list_id", "the voter list (the contact list)",
+                     lambda m=m: self.q.delete_contact_list(m["directory_id"],
+                                                            m["mailing_list_id"]))):
+                if not m.get(key) or m.get(f"{key}_deleted"):
+                    continue
+                try:
+                    fn()
+                    how = "deleted"
+                except QualtricsError as e:
+                    if e.status != 404:
+                        s.log.problem(f"could not delete {what} from Qualtrics", error=str(e),
+                                      **{key: m[key]})
+                        s.save()
+                        raise QualtricsError(
+                            f"Could not delete {what} of '{m['title']}' from Qualtrics, so the "
+                            f"record is not sealed. Try sealing again; nothing is lost.\n\n"
+                            f"{e}") from e
+                    how = "already gone"
+                m[f"{key}_deleted"] = audit._utc()
+                s.log.action(f"{what} {how} from Qualtrics; the ballots are kept in this "
+                             f"folder", **{key: m[key]})
+                s.save()
+                done.append(f"{what} of '{m['title']}': {how}")
+        return done
 
     def archive(self):
-        """Seal the record, write the readable report, and verify the whole thing."""
+        """Delete the vote from Qualtrics, then seal the record, write the readable report,
+        and verify the whole thing. Nothing is sealed unless the deletion succeeded."""
+        self.s.require("archive")
+        deleted = self.remove_from_qualtrics()
         manifest = self.s.archive()
         out, ok = audit_report.render(self.s.folder)
         collected = verify_audit.verify_session(self.s.folder)
         rows = [r for _, rep in collected for r in rep.rows]
         failures = [r for r in rows if r[0] == verify_audit.FAIL]
         return {"manifest": manifest, "report": out, "verified": not failures,
-                "failures": failures, "sessions": len(collected)}
+                "failures": failures, "sessions": len(collected), "deleted": deleted}
 
 
 def list_sessions(root):

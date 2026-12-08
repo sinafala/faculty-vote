@@ -138,8 +138,8 @@ as the operator's name.
 ## What is still to do
 
 * wire these into the app, replacing its ad-hoc archive step (needs the Qualtrics work)
-* the app should share each new survey back to the operator automatically — the API call for
-  this is confirmed working
+* (Done in 3.0.2, the other way round: the survey is shared with nobody, and sealing the
+  record deletes it from Qualtrics.)
 
 ## Requirements
 

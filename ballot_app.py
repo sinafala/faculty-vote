@@ -61,7 +61,6 @@ class App:
         self.datacenter = tk.StringVar(
             value=config.get("datacenter") or os.environ.get("QUALTRICS_DATACENTER", "pdx1"))
         self.records = tk.StringVar(value=votecontrol.default_sessions_root())
-        self.my_user_id = tk.StringVar(value=config.get("my_user_id", ""))
         self.voters_path = tk.StringVar()
         self.subject = tk.StringVar()
         self.from_name = tk.StringVar(value="Department of Sociology")
@@ -254,9 +253,6 @@ class App:
                    hint="held in this window only — never written to disk", key="secret")
         self.field(g, 3, "Data centre", self.datacenter, hint="pdx1 for Ohio State",
                    key="datacenter")
-        self.field(g, 4, "Your own Qualtrics user id", self.my_user_id,
-                   hint="optional — if given, each ballot is shared to your account "
-                        "automatically (looks like UR_xxxxxxxx)", key="my_user_id")
 
         bar = ttk.Frame(t)
         bar.pack(fill="x", pady=(10, 0))
@@ -325,10 +321,11 @@ class App:
     def build_result(self):
         t = self.tabs["result"]
         self.head(t, "The result")
-        self.body(t, "The ballots are downloaded once and then left alone: the file is made "
-                     "read-only and its fingerprint recorded, so anyone can confirm later that "
-                     "what was counted is what Qualtrics sent. Counting applies the rule the "
-                     "faculty adopted and writes the result out in full.")
+        self.body(t, "The ballots are downloaded once and then left alone. The times they were "
+                     "cast are taken out, so nothing kept here can be matched to a voter; the "
+                     "file is made read-only and its fingerprint recorded, so anyone can "
+                     "confirm later that what was counted is what was stored. Counting applies "
+                     "the rule the faculty adopted and writes the result out in full.")
         bar = ttk.Frame(t)
         bar.pack(fill="x")
         self.button(bar, "download", "Download the ballots", self.do_download, "download")
@@ -356,11 +353,14 @@ class App:
     def build_record(self):
         t = self.tabs["rec"]
         self.head(t, "The record")
-        self.body(t, "Sealing writes a list of every file with its fingerprint, then checks "
-                     "the whole record: that nothing has been altered since it was written, "
-                     "that the steps were taken in a legal order, that the ballots are "
-                     "untouched, and — the one that matters — that counting them again from "
-                     "scratch gives the result that was reported.")
+        self.body(t, "Sealing first deletes the vote from Qualtrics: the ballot (the survey, "
+                     "with its responses and invitation records) and the voter list. The "
+                     "ballots are kept here, in this vote's folder. It then writes a list of "
+                     "every file with its fingerprint, and checks the whole record: that "
+                     "nothing has been altered since it was written, that the steps were taken "
+                     "in a legal order, that the ballots are untouched, and — the one that "
+                     "matters — that counting them again from scratch gives the result that "
+                     "was reported.")
         bar = ttk.Frame(t)
         bar.pack(fill="x")
         self.button(bar, "archive", "Seal and verify the record", self.do_archive, "archive")
@@ -515,8 +515,7 @@ class App:
         self.run = run
         self.records.set(os.path.dirname(folder.rstrip(os.sep)) or folder)
         config.save(sessions_root=self.records.get(),
-                    datacenter=self.datacenter.get().strip(),
-                    my_user_id=self.my_user_id.get().strip())
+                    datacenter=self.datacenter.get().strip())
         self.subject.set(f"Faculty vote: {title}")
         self.say(f"Started: {run.s.meta['session_id']}")
         self.say(f"Its folder is {run.folder}")
@@ -655,7 +654,8 @@ class App:
         def then(out):
             path, n = out
             self.say(f"Downloaded {n:,} bytes to {os.path.basename(path)}.")
-            self.say("That file is now read-only and its fingerprint is in the record.")
+            self.say("That file is now read-only, without the times the ballots were cast, "
+                     "and its fingerprint is in the record.")
         self.work("Downloading the ballots", self.run.download, then)
 
     def do_check_data(self):
@@ -676,13 +676,6 @@ class App:
                 self.nb.select(self.tabs["revote"])
             else:
                 self.say("Seal the record on the Record tab when you are finished.")
-            uid = self.my_user_id.get().strip()
-            if uid:
-                try:
-                    self.run.share_back(uid)
-                    self.say(f"The ballot has been shared to {uid}.")
-                except QualtricsError as e:
-                    self.say("Could not share the ballot back: " + str(e))
         self.work("Counting the ballots", self.run.count, then)
 
     def do_open_result(self):
@@ -702,6 +695,12 @@ class App:
         self.work("Starting the revote", self.run.start_revote, then)
 
     def do_archive(self):
+        if not messagebox.askyesno(
+                APP, "Seal the record?\n\nThis deletes the ballot and the voter list from "
+                     "Qualtrics, for good. The ballots are kept here, in this vote's folder, "
+                     "and the result is final."):
+            return
+
         def then(out):
             self.rec_txt.delete("1.0", "end")
             if out["verified"]:
@@ -716,8 +715,11 @@ class App:
                 self.rec_txt.insert("end", "\nDo not rely on this record until each failure "
                                            "is explained.\n\n")
             self.rec_txt.insert("end", f"{out['sessions']} session(s) checked.\n"
-                                       f"{len(out['manifest']['files'])} files sealed.\n\n"
-                                       f"Folder: {self.run.folder}\n")
+                                       f"{len(out['manifest']['files'])} files sealed.\n\n")
+            if out.get("deleted"):
+                self.rec_txt.insert("end", "Deleted from Qualtrics:\n" + "".join(
+                    f"  {d}\n" for d in out["deleted"]) + "\n")
+            self.rec_txt.insert("end", f"Folder: {self.run.folder}\n")
             self.say("Sealed and verified." if out["verified"]
                      else "SEALED, BUT VERIFICATION FAILED — see the Record tab.")
         self.work("Sealing and verifying the record", self.run.archive, then)

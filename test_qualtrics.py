@@ -111,9 +111,6 @@ def main():
         check("it gives a result", bool(a["order"]), " > ".join(a["order"]))
 
         print("\nTidying up")
-        q.share_with(sid, "UR_testOperator01")
-        check("the ballot is shared back to the operator",
-              fake_qualtrics.STATE["collabs"][0]["recipientId"] == "UR_testOperator01")
         q.delete_contact_list(dirid, lid)
         q.delete_survey(sid)
         check("the survey is deleted", sid not in fake_qualtrics.STATE["surveys"])

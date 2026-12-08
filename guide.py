@@ -50,8 +50,7 @@ GUIDES = (
              "It goes on every entry in the record as the person running the vote.",
              points_to="operator"),
         Step("Enter the client id and secret",
-             "Paste them into their two boxes. The data centre stays pdx1. Your own Qualtrics "
-             "user id is optional: with it, each ballot is shared to your account.",
+             "Paste them into their two boxes. The data centre stays pdx1.",
              points_to="client_id"),
         Step("Check the connection",
              "Click Check the connection. The box at the bottom of the window should say the "
@@ -110,8 +109,9 @@ GUIDES = (
     )),
     TabGuide("result", "Result", (
         Step("Download the ballots",
-             "Click Download the ballots. The file is kept read-only, exactly as Qualtrics "
-             "sent it.", step="download", points_to="download"),
+             "Click Download the ballots. They are kept read-only, without the times they "
+             "were cast, so nothing kept can be matched to a voter.", step="download",
+             points_to="download"),
         Step("Look them over, if you like",
              "Look them over reports anything unusual in the ballots, such as an empty one.",
              points_to="checkdata"),
@@ -136,8 +136,10 @@ GUIDES = (
     )),
     TabGuide("rec", "Record", (
         Step("Seal and verify the record",
-             "Click Seal and verify the record. It must say VERIFIED.", step="archive",
-             points_to="archive"),
+             "Click Seal and verify the record, and confirm. It deletes the ballot and the "
+             "voter list from Qualtrics (the ballots are kept in this vote's folder), then "
+             "must say VERIFIED. If Qualtrics cannot delete them, nothing is sealed: try "
+             "again.", step="archive", points_to="archive"),
         Step("Read the audit report",
              "Open the audit report shows every action, who took it and when.",
              points_to="openaudit"),

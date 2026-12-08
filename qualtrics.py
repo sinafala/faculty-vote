@@ -11,7 +11,8 @@ What has been proven against the live OSU account, and how (be exact here: an un
 request body is how 3.0.1's ranking question failed):
 - 7 December 2026, api_check.py: the token, creating a survey with a multiple-choice
   question, the security settings, activation, contacts and mailing lists, individual
-  invitations, sharing, export and deletion.
+  invitations, export and deletion. (Sharing a survey was proven too; the program no
+  longer shares a ballot with anyone.)
 - 7 December 2026, tools/probe_ranking.py: the ranking question (Rank Order, radio buttons).
   Until then it had only met the stand-in, which accepted a definition Qualtrics refuses.
 - 7 December 2026, tools/live_dry_run.py: a whole vote through the program (build, check,
@@ -535,30 +536,6 @@ class Qualtrics:
         return out_path, len(data)
 
     # ----------------------------------------------------------------- tidying
-    SHARE = {
-        "surveyDefinitionManipulation": {
-            "copySurveyQuestions": True, "editSurveyFlow": True, "useBlocks": True,
-            "useSkipLogic": True, "useConjoint": True, "useTriggers": True, "useQuotas": True,
-            "setSurveyOptions": True, "editQuestions": True, "deleteSurveyQuestions": True},
-        "surveyManagement": {
-            "editSurveys": True, "activateSurveys": True, "deactivateSurveys": True,
-            "copySurveys": True, "distributeSurveys": True, "deleteSurveys": False,
-            "translateSurveys": True},
-        "response": {
-            "editSurveyResponses": True, "createResponseSets": True, "viewResponseId": True,
-            "useCrossTabs": True, "downloadSurveyResults": True, "viewSurveyResults": True,
-            "filterSurveyResults": True, "viewPersonalData": True},
-    }
-
-    def share_with(self, sid, user_id):
-        """Give a named Qualtrics user access to the ballot the service account owns.
-
-        The service account makes this call itself, and it is the owner, which is why this
-        works without an administrator doing anything.
-        """
-        return self.call("POST", f"/surveys/{sid}/permissions/collaborations",
-                         {"recipientId": user_id, "permissions": self.SHARE})
-
     def delete_survey(self, sid):
         return self.call("DELETE", f"/survey-definitions/{sid}")
 

@@ -332,13 +332,18 @@ class H(BaseHTTPRequestHandler):
         p = self.path.split("?")[0]
         if not self._authed():
             return self._send(401, err("AUTH_1", "Unauthorized"))
+        if MODE == "nodelete":                    # Qualtrics failing to delete
+            return self._send(500, err("SRA_4", "Internal server error. Please contact "
+                                       "Qualtrics support.", "500 - Internal Server Error"))
         m = re.match(r"^/API/v3/survey-definitions/([^/]+)$", p)
         if m:
-            STATE["surveys"].pop(m.group(1), None)
+            if STATE["surveys"].pop(m.group(1), None) is None:
+                return self._send(404, err("RTE_3", "Survey not found", "404 - Not Found"))
             return self._send(200, {"result": {"DeletedDate": "now"}})
         m = re.match(r"^/API/v3/directories/([^/]+)/mailinglists/([^/]+)$", p)
         if m:
-            STATE["lists"].pop(m.group(2), None)
+            if STATE["lists"].pop(m.group(2), None) is None:
+                return self._send(404, err("RTE_3", "Not found", "404 - Not Found"))
             return self._send(200, {"meta": {"httpStatus": "200 - OK"}})
         return self._send(404, err("RTE_1", f"No such route {p}", "404 - Not Found"))
 

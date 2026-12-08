@@ -9,10 +9,11 @@ new folder, so every call lands in that folder's audit log as in a real vote:
   placeholder addresses (@example.edu: nobody is emailed, and no invitation is sent); open
   the ballot; record three test ballots through Qualtrics' API (a full ranking, a partial
   one, an abstention); close; download; count, and compare the result with what the
-  counting rule gives for those three ballots; seal and verify the record.
+  counting rule gives for those three ballots; seal the record, which deletes the survey
+  and the contact list from Qualtrics; check with Qualtrics that both are gone; verify.
 
-Then it deletes the survey and the contact list from Qualtrics. The folder stays, as the
-record of the run. What it cannot cover is the invitation email and the voting page: that
+If it stops part-way, it deletes whatever it made. The folder stays, as the record of the
+run. What it cannot cover is the invitation email and the voting page: that
 is what the manual test is for.
 
     ~/.venvs/faculty-vote/bin/python tools/live_dry_run.py --folder "<a new folder>"
@@ -224,7 +225,21 @@ def main():
             assert out["verified"], "the record does not verify: " + "; ".join(
                 f"{c}: {d}" for _, c, d in out["failures"])
             return out
-        step("seal the record, and verify it", sealed)
+        step("seal the record (deleting the vote from Qualtrics), and verify it", sealed)
+
+        def gone_from_qualtrics():
+            m = run.s.meta
+            for what, path in (("survey", f"/survey-definitions/{m['survey_id']}"),
+                               ("contact list", f"/directories/{m['directory_id']}/"
+                                                f"mailinglists/{m['mailing_list_id']}")):
+                try:
+                    run.q.call("GET", path)
+                except QualtricsError as e:
+                    if e.status == 404:
+                        continue
+                    raise
+                raise AssertionError(f"the {what} is still in Qualtrics")
+        step("Qualtrics no longer has the survey or the contact list", gone_from_qualtrics)
     except Exception as e:  # noqa: BLE001 -- any failure is reported, then cleaned up
         if not results or results[-1][1]:
             results.append(("unexpected error", False, f"{type(e).__name__}: {e}"))
@@ -232,13 +247,13 @@ def main():
     finally:
         if run is not None:
             m = run.s.meta
-            if m.get("survey_id"):
+            if m.get("survey_id") and not m.get("survey_id_deleted"):
                 try:
                     run.q.delete_survey(m["survey_id"])
                     print(f"\n  deleted the survey {m['survey_id']} from Qualtrics")
                 except QualtricsError as e:
                     print(f"\n  could not delete the survey {m['survey_id']}: {e}")
-            if m.get("mailing_list_id"):
+            if m.get("mailing_list_id") and not m.get("mailing_list_id_deleted"):
                 try:
                     run.q.delete_contact_list(m["directory_id"], m["mailing_list_id"])
                     print(f"  deleted the contact list {m['mailing_list_id']}")

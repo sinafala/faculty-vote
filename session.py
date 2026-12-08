@@ -325,7 +325,8 @@ class Session:
             raise StepError("This session already holds a responses.csv. A vote's ballots are "
                             "downloaded once; counting again uses the stored file.")
         shutil.copyfile(src_path, dest)
-        entry = self.log.file(dest, note="responses as downloaded from Qualtrics")
+        entry = self.log.file(dest, note="responses as downloaded from Qualtrics, without "
+                                         "their times")
         try:
             os.chmod(dest, 0o444)
         except OSError:

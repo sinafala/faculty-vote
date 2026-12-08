@@ -150,9 +150,19 @@ def main():
         check("no revote is needed", not r.needs_revote())
         check("next, it says, is to seal the record (not to count again)",
               r.next_step()[0] == "archive", r.next_step()[0])
-        r.share_back("UR_testOperator01")
+        sid, lid = r.s.meta["survey_id"], r.s.meta["mailing_list_id"]
+        check("before sealing, the ballot is still in Qualtrics",
+              sid in fake_qualtrics.STATE["surveys"])
         out = r.archive()
         check("the record seals", r.state == "archived", r.state)
+        check("sealing deleted the ballot (the survey) from Qualtrics",
+              sid not in fake_qualtrics.STATE["surveys"] and r.s.meta.get("survey_id_deleted"),
+              sid)
+        check("and the voter list (the contact list)",
+              lid not in fake_qualtrics.STATE["lists"] and r.s.meta.get("mailing_list_id_deleted"))
+        check("the record says so, once for each", sum(
+            "from Qualtrics; the ballots are kept in this folder" in str(e.get("summary", ""))
+            for e in r.s.log.entries()) == 2, f"{out['deleted']}")
         check("it verifies", out["verified"],
               "; ".join(f"{c}" for _, c, _ in out["failures"]))
         check("the readable report is written", os.path.exists(out["report"]))
@@ -166,6 +176,63 @@ def main():
         check("the operator is named throughout",
               all(e["operator_name"] == ADMIN for e in r.s.log.entries()))
         httpd.shutdown()
+
+        # ------------------------------------------- nothing that could identify a voter
+        print("\nThe stored ballots carry no times, and no identifiers")
+        import csv
+        with open(r.s.path("responses.csv"), encoding="utf-8-sig") as fh:
+            stored = next(csv.reader(fh))
+        check("the stored ballots carry no times",
+              not set(stored) & set(votecontrol.TIME_COLUMNS), ", ".join(stored[:6]))
+        check("no copy of the download is left in the folder",
+              not any(os.path.exists(r.s.path(f)) for f in ("_download.csv", "_ballots.csv")))
+        with open(os.path.join(HERE, "practice", "export_1_clear_winner.csv"),
+                  encoding="utf-8") as fh:
+            table = list(csv.reader(fh))
+        named = [row[:8] + (["RecipientEmail", "IPAddress"] if i == 0 else
+                            ["Recipient Email", "IP Address"] if i == 1 else
+                            ['{"ImportId":"recipientEmail"}', '{"ImportId":"ipAddress"}'] if i == 2
+                            else [f"voter{i}@osu.edu", f"10.0.0.{i}"]) + row[8:]
+                 for i, row in enumerate(table)]
+        leaky = os.path.join(tmp, "export_with_identifiers.csv")
+        with open(leaky, "w", encoding="utf-8", newline="") as fh:
+            csv.writer(fh).writerows(named)
+        ri, httpdi = run_vote(tmp, leaky, "Not anonymised")
+        with open(ri.s.path("responses.csv"), encoding="utf-8-sig") as fh:
+            blob = fh.read()
+        check("identifying columns in a download are not stored",
+              "RecipientEmail" not in blob and "@osu.edu" not in blob and "10.0.0." not in blob)
+        problems = [m for lvl, m in ri.check_data() if lvl == "PROBLEM"]
+        check("and the check before counting says the ballot was not secret",
+              any("carried voter identifiers" in m for m in problems), "; ".join(problems)[:80])
+        with open(ri.s.path("result.txt"), encoding="utf-8") as fh:
+            check("so does the written result", "carried voter identifiers" in fh.read())
+        check("the result is the same as without them",
+              ri.s.meta["result"]["order"] == res["order"])
+        outi = ri.archive()
+        check("and the record verifies", outi["verified"],
+              "; ".join(f"{c}" for _, c, _ in outi["failures"]))
+        httpdi.shutdown()
+
+        # ---------------------------------------- Qualtrics refuses to delete the vote
+        print("\nWhen Qualtrics cannot delete the vote, nothing is sealed")
+        rd, httpdd = run_vote(tmp, "export_1_clear_winner.csv", "Delete refused", mode="nodelete")
+        try:
+            rd.archive()
+            check("sealing is refused while the ballot is still in Qualtrics", False, "sealed")
+        except QualtricsError as e:
+            check("sealing is refused while the ballot is still in Qualtrics",
+                  rd.state == "counted" and "not sealed" in str(e), str(e)[:60])
+        check("no manifest was written", not os.path.exists(rd.s.path("manifest.json")))
+        check("the failed deletion is in the record",
+              any("could not delete" in str(e.get("summary", "")) for e in rd.s.log.entries()))
+        fake_qualtrics.MODE = "good"                      # Qualtrics answers again
+        outd = rd.archive()
+        check("sealing again deletes it and seals", rd.state == "archived"
+              and rd.s.meta["survey_id"] not in fake_qualtrics.STATE["surveys"])
+        check("and that record verifies", outd["verified"],
+              "; ".join(f"{c}" for _, c, _ in outd["failures"]))
+        httpdd.shutdown()
 
         # ----------------------------------- previews and test responses are not ballots
         print("\nPreviews and test responses are not counted")

@@ -20,6 +20,15 @@ Found by Sam's live test of 3.0.1, and by the first live dry run.
   - The verifier's recount leaves out the same responses.
 - **The progress count reported test responses as "part-way through".** It now calls them
   test responses, not counted.
+- **Sealing the record deletes the vote from Qualtrics** (Sam's rule): the survey, with
+  its responses and invitation records, and the voter list, for the vote and any revote.
+  - The ballots stay in the vote's folder.
+  - If Qualtrics cannot delete them, nothing is sealed, and sealing again retries.
+  - The seal button asks first, and the record says what was deleted.
+- **Nothing kept can be matched to a voter.**
+  - The ballots are stored without the times they were cast.
+  - An identifying column in a download is removed and reported as a problem.
+  - The ballot is no longer shared to the operator's own Qualtrics account; that box is gone.
 - **The live dry run, `tools/live_dry_run.py`,** runs a whole vote through the program
   against live Qualtrics, with no window. It passed every step on 7 December 2026.
 - **Notarisation is retried:** the build submits again if Apple has not answered in five

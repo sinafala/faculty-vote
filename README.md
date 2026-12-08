@@ -84,9 +84,6 @@ person actually running the vote is written down, because Qualtrics records the 
 account as the actor on everything. Then the credentials. Press **Check the connection**
 before anything else.
 
-Optionally give your own Qualtrics user id (`UR_…`). If you do, each ballot is shared to
-your account automatically once it is counted.
-
 **Begin a new vote** asks for a folder. That folder is the vote: put the voter list in it
 beforehand if you like, and the ballots, result and record all land there too. Use a new,
 empty folder each time — the app refuses to start a second vote in a folder that already
@@ -109,16 +106,32 @@ how it went.
 refresh the count as often as you like, and close it. Every refresh is recorded, so the file
 shows what was known when.
 
-**5 Result.** Download the ballots — once; the file is then made read-only and its
-fingerprint recorded. Count them. The result appears in the window and is written out in
-full.
+**5 Result.** Download the ballots — once. The times they were cast are taken out, the file
+is made read-only and its fingerprint recorded. Count them. Only voters' ballots count: a
+preview of the ballot or a test response is left out, and listed. The result appears in the
+window and is written out in full.
 
 **6 Revote.** Only if candidates finish level on all three tests. The revote is a fresh
 ballot between just those candidates, recorded inside this vote's own folder, and runs
 through the same steps from the start.
 
-**7 Record.** Seal it. This writes a list of every file with its fingerprint and then
-verifies the whole thing.
+**7 Record.** Seal it. This first deletes the vote from Qualtrics — the survey, with its
+responses and invitation records, and the voter list — then writes a list of every file with
+its fingerprint and verifies the whole thing. If Qualtrics cannot delete them, nothing is
+sealed, and sealing again retries.
+
+### Anonymity
+
+- Every ballot is built with Qualtrics' "Anonymize responses" on, and no invitation goes out
+  until the check confirms it. The program never asks Qualtrics who has voted.
+- The stored ballots hold the answers and nothing else that could be matched to a person:
+  no name, address or IP address, and no times. If a download ever carries an identifying
+  column, it is removed and reported as a problem.
+- The ballot is shared with nobody, and sealing the record deletes it from Qualtrics with
+  its invitation records. Until then, Qualtrics itself (and whoever administers the
+  account) holds those records.
+- The voter list is kept in the vote's folder as the record of who was entitled to vote. It
+  is never linked to a ballot.
 
 ### The rule being applied
 
@@ -138,7 +151,7 @@ Feb 2027 search/            <- the folder the operator nominated
     voters.csv          the eligible faculty, as supplied
     session.json        what this vote is and how far it got
     audit.jsonl         every action, hash-chained
-    responses.csv       the ballots as downloaded, read-only, never edited
+    responses.csv       the ballots as downloaded, without their times; read-only
     result.txt
     result.html         the written result
     audit_report.html   the log rendered to read, with the verdict on top
