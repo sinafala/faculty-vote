@@ -196,6 +196,32 @@ def main():
               and "Prepare the voter list" in guide_text("voters")
               and ".xlsx" in guide_text("voters"), guide_text("voters")[:80])
 
+        print("\nTyping the voters' addresses in")
+        check("the button to type them in is live once a vote is open", live("typevoters"))
+        td = ballot_app.TypeVotersDialog(root, "")
+        pump()
+        td.ok()
+        check("an empty box is not accepted", td.result is None)
+        td.text.insert("1.0", "Ana Rivera <ana@osu.edu>\nnot an address\nben@osu.edu\n")
+        td.ok()                               # the question about the bad line is answered yes
+        check("typed addresses are read, the bad line set aside",
+              td.result is not None and [p_["email"] for p_ in td.result[0]]
+              == ["ana@osu.edu", "ben@osu.edu"], f"{td.result}")
+        typed_path = app.use_typed_voters(td.result[0])
+        pump()
+        check("they become the voter list, as a file in the vote's folder",
+              app.voters_path.get() == typed_path
+              and os.path.dirname(typed_path) == app.run.folder, typed_path)
+        app.do_preview()
+        pump()
+        check("and 'Look at the file first' describes them",
+              "2 voter(s) found in typed voter list.csv" in app.log.get("1.0", "end"))
+        td2 = ballot_app.TypeVotersDialog(root, td.result[1])
+        pump()
+        check("opening the box again shows what was typed, to correct it",
+              "ana@osu.edu" in td2.text.get("1.0", "end"))
+        td2.top.destroy()
+
         v = os.path.join(tmp, "voters.csv")
         with open(v, "w", encoding="utf-8") as fh:
             fh.write("email,firstName,lastName\n"

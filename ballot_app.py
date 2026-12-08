@@ -67,6 +67,7 @@ class App:
         # The guide starts on each tab as it is reached unless it has been turned off, so a
         # first-time user meets it without looking for it.
         self.guide_each = tk.BooleanVar(value=config.get("guide", "on") != "off")
+        self.typed_voters = ""                # what was last typed into the voter-list box
         self.fields = {}
         self.guides = {}
 
@@ -284,15 +285,17 @@ class App:
         t = self.tabs["voters"]
         self.head(t, "The eligible voters")
         self.body(t, "An Excel workbook (.xlsx) or a CSV file with one row per eligible faculty "
-                     "member and a column of email addresses. Columns for first and last name "
-                     "are used if they are there. Any row without a usable address is reported "
-                     "rather than quietly dropped. The list is loaded into a contact list of "
-                     "its own, used for this vote only.")
+                     "member and a column of email addresses; or, for a short list, type the "
+                     "addresses in. Columns for first and last name are used if they are "
+                     "there. Any row without a usable address is reported rather than quietly "
+                     "dropped. The list is loaded into a contact list of its own, used for "
+                     "this vote only.")
         g = self.grid(t)
         self.field(g, 0, "Voter list", self.voters_path, button="Choose…", cmd=self.pick_voters,
                    key="voters_path")
         bar = ttk.Frame(t)
         bar.pack(fill="x", pady=(8, 0))
+        self.button(bar, "typevoters", "Type the addresses instead…", self.do_type_voters)
         self.button(bar, "preview", "Look at the file first", self.do_preview)
         self.button(bar, "loadvoters", "Load them into Qualtrics", self.do_load_voters,
                     "load_voters")
@@ -572,6 +575,26 @@ class App:
         else:
             messagebox.showinfo(APP, "There is no ballot yet.")
 
+    def do_type_voters(self):
+        """Type or paste the voters' addresses, instead of choosing a file."""
+        if self.run is None:
+            messagebox.showinfo(APP, "Open or begin a vote first, on the Start tab.")
+            return
+        dlg = TypeVotersDialog(self.root, self.typed_voters)
+        self.root.wait_window(dlg.top)
+        if dlg.result:
+            people, self.typed_voters = dlg.result
+            self.use_typed_voters(people)
+
+    def use_typed_voters(self, people):
+        """Keep the typed list as a file in the vote's folder and make it the voter list, so
+        the two buttons that follow treat it exactly as a file that was chosen."""
+        path = self.run.save_typed_voters(people)
+        self.voters_path.set(path)
+        self.say(f"{len(people)} voter(s) typed in, and saved as {os.path.basename(path)} in "
+                 f"this vote's folder. Look at the file first, then load them.")
+        return path
+
     def do_preview(self):
         p = self.voters_path.get().strip()
         if not p or not os.path.exists(p):
@@ -838,6 +861,55 @@ class GuidePanel:
         widget = self.app.widget_for(s.points_to) if s.points_to else None
         if focus and widget is not None and self.app.current_tab() == self.key:
             widget.focus_set()
+
+
+class TypeVotersDialog:
+    """A box to type or paste the voters' email addresses into, for a list too short to be
+    worth a file. What the text means is decided by votecontrol.voters_from_text."""
+
+    def __init__(self, parent, text=""):
+        self.result = None
+        self.top = tk.Toplevel(parent)
+        self.top.title("Type the voters' addresses")
+        self.top.transient(parent)
+        self.top.grab_set()
+        f = ttk.Frame(self.top, padding=16)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, text="The email addresses of the faculty who may vote, one per line.",
+                  font=("", 13, "bold"), foreground=NAVY).pack(anchor="w")
+        ttk.Label(f, text="A name may go with an address, as an email program writes it: "
+                          "Ana Rivera <ana@osu.edu>. Addresses pasted from an email's To line "
+                          "work too. Each voter once, and nobody else.",
+                  foreground="#444", wraplength=520, justify="left").pack(anchor="w",
+                                                                           pady=(2, 8))
+        box = ttk.Frame(f)
+        box.pack(fill="both", expand=True)
+        self.text = tk.Text(box, width=64, height=14, wrap="none", font=MONO)
+        sb = ttk.Scrollbar(box, command=self.text.yview)
+        self.text.configure(yscrollcommand=sb.set)
+        self.text.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.text.insert("1.0", text)
+        self.text.focus_set()
+        bar = ttk.Frame(f)
+        bar.pack(fill="x", pady=(12, 0))
+        ttk.Button(bar, text="Cancel", command=self.top.destroy).pack(side="right", padx=4)
+        ttk.Button(bar, text="Use these", command=self.ok).pack(side="right")
+
+    def ok(self):
+        text = self.text.get("1.0", "end").strip()
+        people, problems = votecontrol.voters_from_text(text)
+        shown = "\n".join(problems[:8]) + ("\n…" if len(problems) > 8 else "")
+        if not people:
+            messagebox.showinfo(APP, "There is no email address here yet. Type one address "
+                                     "per line." + (f"\n\n{shown}" if problems else ""))
+            return
+        if problems and not messagebox.askyesno(
+                APP, f"{len(people)} address(es) found.\n\n{len(problems)} line(s) could not "
+                     f"be used:\n{shown}\n\nUse the {len(people)} anyway?"):
+            return
+        self.result = (people, text)
+        self.top.destroy()
 
 
 class NewVoteDialog:

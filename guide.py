@@ -78,9 +78,12 @@ GUIDES = (
              "An Excel workbook (.xlsx) or a CSV file with one row for each faculty member "
              "who may vote, and a column headed Email. Columns for first and last name are "
              "used if they are there. Each voter once, and nobody else. Keep it in this "
-             "vote's folder. An old .xls file must first be saved as .xlsx.", before=True),
-        Step("Choose the file",
-             "Click Choose… and pick the list.", points_to="voters_path"),
+             "vote's folder. An old .xls file must first be saved as .xlsx. For a short "
+             "list, no file is needed: the addresses can be typed in.", before=True),
+        Step("Choose the file, or type the addresses",
+             "Click Choose… and pick the list. Or click Type the addresses instead… and "
+             "enter them one per line; they are saved as a file in this vote's folder.",
+             points_to="typevoters"),
         Step("Look at it first",
              "Click Look at the file first. The box at the bottom says how many voters it "
              "found and names any row it cannot use. The number should be how many may vote.",

@@ -94,7 +94,9 @@ question, then invitation-only, one-vote-per-person, anonymous, and hidden from 
 engines. **Check the ballot** reads all of that back out of Qualtrics and confirms it item
 by item. Nothing can be sent to a voter until this passes.
 
-**3 Voters.** Choose the list — the chooser opens in this vote's own folder. An Excel
+**3 Voters.** Choose the list — the chooser opens in this vote's own folder. For a short
+list, **Type the addresses instead…** takes them one per line, or pasted from an email's To
+line (`Ana Rivera <ana@osu.edu>; …`), and saves them as a file in the vote's folder. An Excel
 workbook is read from its first sheet; a CSV may be UTF-8 or what Excel on Windows saves as
 plain "CSV". An old `.xls` file must first be saved as `.xlsx`. **Look at the file first**
 tells you how many it found and names every row it could not use, by its row number. Then

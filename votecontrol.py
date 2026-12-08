@@ -14,6 +14,7 @@ import csv
 import datetime
 import io
 import os
+import re
 import shutil
 import zipfile
 from xml.etree import ElementTree
@@ -204,6 +205,63 @@ def read_voters(path):
     return people, problems
 
 
+#: The file a typed-in voter list is saved as, in the vote's folder.
+TYPED_LIST = "typed voter list.csv"
+_ADDRESS = re.compile(r"[A-Za-z0-9._%+'\-]+@[A-Za-z0-9.\-]+[A-Za-z0-9]")
+
+
+def voters_from_text(text):
+    """The voters in addresses typed or pasted by the operator. Returns (people, problems).
+
+    One address per line is the plain way. Also read: a name with the address, as an email
+    program writes it ('Ana Rivera <ana@osu.edu>', 'Rivera, Ana <rivera.1@osu.edu>'), and
+    several addresses on a line or separated by semicolons or commas, as pasted from a To
+    line. A line with no address in it is a problem, named by its line number, never
+    quietly dropped; an address given twice is kept once.
+    """
+    people, problems, seen = [], [], set()
+    parts = [(n, part) for n, raw in enumerate(text.splitlines(), start=1)
+             for part in raw.split(";")]              # numbered as the operator typed them
+    for n, line in parts:
+        line = line.strip()
+        if not line.strip(" ,"):
+            continue
+        found = list(_ADDRESS.finditer(line))
+        if not found:
+            problems.append(f"Line {n}: no email address in {line[:60]!r} — skipped.")
+            continue
+        start = 0
+        for m in found:                               # each address, with the name before it
+            name = line[start:m.start()]
+            start = m.end()
+            if m is found[-1]:
+                name += " " + line[m.end():]          # or after it, on a line of its own
+            email = m.group(0)
+            if email.lower() in seen:
+                problems.append(f"Line {n}: {email} appears more than once — kept only once.")
+                continue
+            seen.add(email.lower())
+            name = " ".join(name.replace("<", " ").replace(">", " ").replace('"', " ")
+                            .strip(" ,\t").split())
+            if "," in name:                           # "Rivera, Ana"
+                last, first = (x.strip() for x in name.split(",", 1))
+            else:                                     # "Ana Rivera"
+                first, _, last = name.partition(" ")
+            people.append({"email": email, "firstName": first.strip(" ,"),
+                           "lastName": last.strip(" ,")})
+    return people, problems
+
+
+def write_voter_list(path, people):
+    """Write voters as the CSV this program reads (Email, First name, Last name)."""
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["Email", "First name", "Last name"])
+        for p in people:
+            w.writerow([p["email"], p.get("firstName", ""), p.get("lastName", "")])
+    return path
+
+
 class VoteRun:
     """One vote in progress: a Session on disk and a Qualtrics client pointed at it."""
 
@@ -284,6 +342,14 @@ class VoteRun:
                                           expected_names=self.s.meta["candidates"])
         self.s.record_preflight(passed, checks)
         return passed, checks
+
+    def save_typed_voters(self, people):
+        """Keep a voter list the operator typed in as a file in the vote's folder, so it is
+        loaded, checked and sealed exactly as a list that came as a file. Returns its path."""
+        path = write_voter_list(self.s.path(TYPED_LIST), people)
+        self.s.log.note(f"the operator typed in a voter list of {len(people)}",
+                        file=TYPED_LIST, voters=len(people))
+        return path
 
     def load_voters(self, csv_path):
         self.s.require("load_voters")

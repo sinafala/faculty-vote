@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased
+
+- **The voters' addresses can be typed in** instead of chosen as a file: "Type the addresses
+  instead…" on the Voters tab. One address per line, or pasted from an email's To line, with
+  or without names. A line with no address is reported by its line number. The typed list
+  is saved as a file in the vote's folder, so it is checked, loaded and sealed like any
+  other.
+
 ## 3.0.2 — 7 December 2026
 
 Found by Sam's live test of 3.0.1, and by the first live dry run.

@@ -421,6 +421,58 @@ def main():
               and not os.path.exists(r6.s.path("voters.csv")))
         httpd6.shutdown()
 
+        print("\nTyping the addresses in, instead of a file")
+        typed = ("ana@osu.edu\n"
+                 "Ben Osei <ben.osei@osu.edu>\n"
+                 'Wu, Chen <wu.1@osu.edu>; "Müller, Zoë" <muller.7@osu.edu>\n'
+                 "Dana Whitfield <dana@osu.edu>, José Núñez <nunez.3@osu.edu>, plain@osu.edu\n"
+                 "\n"
+                 "see you Tuesday\n"
+                 "ANA@osu.edu\n"
+                 "o'brien.5@osu.edu   Pat O'Brien\n")
+        people, probs = votecontrol.voters_from_text(typed)
+        check("one address per line reads", people[0] == {
+            "email": "ana@osu.edu", "firstName": "", "lastName": ""}, f"{people[:1]}")
+        check("a name with its address reads, as an email program writes it",
+              people[1]["firstName"] == "Ben" and people[1]["lastName"] == "Osei")
+        check("'Last, First', semicolons and quotes read, accents and all",
+              (people[2]["firstName"], people[2]["lastName"]) == ("Chen", "Wu")
+              and (people[3]["firstName"], people[3]["lastName"]) == ("Zoë", "Müller"))
+        check("several on a line, separated by commas, read",
+              [p_["email"] for p_ in people[4:7]] == ["dana@osu.edu", "nunez.3@osu.edu",
+                                                      "plain@osu.edu"]
+              and people[5]["lastName"] == "Núñez")
+        check("a name after the address, and an apostrophe, read",
+              people[7] == {"email": "o'brien.5@osu.edu", "firstName": "Pat",
+                            "lastName": "O'Brien"}, f"{people[7]}")
+        check("eight voters in all", len(people) == 8, f"{len(people)}")
+        check("a line with no address is named by the line it was typed on",
+              any(m.startswith("Line 6: no email address") for m in probs), "; ".join(probs))
+        check("an address typed twice is kept once, and said so",
+              any(m.startswith("Line 7:") and "more than once" in m for m in probs))
+        check("nothing typed gives nothing", votecontrol.voters_from_text("  \n\n") == ([], []))
+
+        url7, httpd7 = fake_qualtrics.serve(
+            0, "good", os.path.join(HERE, "practice", "export_1_clear_winner.csv"))
+        r7 = VoteRun.start(os.path.join(tmp, "records"), "Typed in", NAMES, 8, ADMIN,
+                           "CID", "SECRET", "pdx1", url7)
+        r7.build()
+        r7.preflight()
+        saved = r7.save_typed_voters(people)
+        check("the typed list is saved as a file in the vote's folder",
+              os.path.dirname(saved) == r7.folder and os.path.exists(saved),
+              os.path.basename(saved))
+        again, again_probs = read_voters(saved)
+        check("and reads back the same, as any voter list", again == people and not again_probs)
+        added, _ = r7.load_voters(saved)
+        check("it loads into Qualtrics like a file", added == 8, f"{added}")
+        check("and is kept with the vote as voters.csv, the typed file beside it",
+              os.path.exists(r7.s.path("voters.csv")) and os.path.exists(saved))
+        check("the record says the list was typed in",
+              any("typed in a voter list of 8" in str(e.get("summary", ""))
+                  for e in r7.s.log.entries()))
+        httpd7.shutdown()
+
         # -------------------------------------- one folder holds the whole vote
         print("\nThe operator nominates one folder, and everything lives in it")
         url5, httpd5 = fake_qualtrics.serve(
