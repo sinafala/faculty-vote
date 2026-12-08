@@ -148,25 +148,60 @@ def main():
             step(f"record test ballot {i} through the API",
                  lambda b=b: run.q.submit_test_ballot(sid, ballot_values(definition, b)))
 
-        def counted_by_qualtrics():
-            for _ in range(30):                       # up to a minute for Qualtrics to count
+        def held_by_qualtrics():
+            # Qualtrics files ballots made through the API as "generated" (test), not as a
+            # respondent's ("auditable"): seen live on 7 December 2026.
+            for _ in range(30):                       # up to a minute
                 c = run.progress()
-                if c["finished"] >= len(BALLOTS):
+                if c["finished"] + c["test"] >= len(BALLOTS):
+                    print(f"       Qualtrics holds them as {c['finished']} respondents' "
+                          f"ballot(s) and {c['test']} test response(s)")
                     return c
                 time.sleep(2)
-            raise AssertionError(f"Qualtrics counts {c['finished']} finished ballots, "
-                                 f"not {len(BALLOTS)}")
-        step("Qualtrics counts the three ballots", counted_by_qualtrics)
+            raise AssertionError(f"Qualtrics holds {c['finished']} ballots and {c['test']} "
+                                 f"test responses, not {len(BALLOTS)}")
+        step("Qualtrics holds the three ballots", held_by_qualtrics)
         step("close the ballot", run.close_ballot)
         step("download the ballots", run.download)
-        step("count them", run.count)
 
-        def same_result():
-            got, want = run.s.meta["result"], expected()
-            assert list(got["order"]) == list(want["order"]), (
-                f"the program counted {got['order']}, the rule gives {want['order']}")
-            return got
-        step("the result is what the rule gives for these ballots", same_result)
+        def statuses():
+            with open(run.s.path("responses.csv"), encoding="utf-8-sig") as fh:
+                _, ballots, left_out = tally.read_qualtrics_full(fh, quiet=True)
+            kinds = sorted({s for _, s in left_out})
+            print(f"       the export has {len(ballots)} respondents' ballot(s)"
+                  + (f" and {len(left_out)} other response(s), Status {kinds}" if left_out
+                     else ""))
+            assert len(ballots) + len(left_out) == len(BALLOTS), (
+                f"the export has {len(ballots) + len(left_out)} responses, not {len(BALLOTS)}")
+            return len(ballots), left_out
+        counted, left_out = step("the export holds the three ballots", statuses)
+        step("count them (the program's own count)", run.count)
+        want = expected()
+
+        if counted == len(BALLOTS):
+            def same_result():
+                got = run.s.meta["result"]
+                assert list(got["order"]) == list(want["order"]), (
+                    f"the program counted {got['order']}, the rule gives {want['order']}")
+            step("the result is what the rule gives for these ballots", same_result)
+        else:
+            def left_out_of_the_count():
+                got = run.s.meta["result"]
+                assert got["ballots"] == counted, (
+                    f"the program counted {got['ballots']} ballots, not {counted}")
+            step("the program leaves the API's test ballots out of a real count",
+                 left_out_of_the_count)
+
+            def read_as_ballots():
+                with open(run.s.path("responses.csv"), encoding="utf-8-sig") as fh:
+                    names, rows, _ = tally.read_qualtrics_full(fh, quiet=True,
+                                                               include_all=True)
+                a = tally.analyze(names, rows)
+                assert list(a["order"]) == list(want["order"]), (
+                    f"counted as ballots, the export gives {a['order']}; the rule gives "
+                    f"{want['order']}")
+            step("counted as ballots anyway, the export gives the rule's answer "
+                 "(so the export reads correctly)", read_as_ballots)
 
         def sealed():
             out = run.archive()

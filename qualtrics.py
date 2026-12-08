@@ -496,11 +496,14 @@ class Qualtrics:
         return dist["id"]
 
     def counts(self, sid):
-        """How the vote is going: finished ballots, and ones still open."""
+        """How the vote is going. Qualtrics counts respondents' ballots as "auditable", and
+        test, preview and API-made responses as "generated" (seen live on 7 December 2026:
+        three ballots recorded through the API were all "generated"). Generated ones are not
+        voters' ballots and are not counted; they are reported as "test"."""
         s = self.call("GET", f"/surveys/{sid}")
         c = s.get("responseCounts", {}) or {}
         return {"name": s.get("name"), "active": bool(s.get("isActive")),
-                "finished": c.get("auditable", 0), "in_progress": c.get("generated", 0),
+                "finished": c.get("auditable", 0), "test": c.get("generated", 0),
                 "deleted": c.get("deleted", 0)}
 
     def export_responses(self, sid, out_path, tries=150):

@@ -162,8 +162,25 @@ OFFER_MARK = "extending an offer to"
 RANK_MARK = "Rank the candidates"
 
 
+#: The Status Qualtrics gives a response from a respondent, as a label or as a code. Every
+#: other status is not a voter's ballot: "Survey Preview" (someone previewing the survey,
+#: perhaps the operator), "Survey Test" (generated test responses), "Imported", "Spam" and so
+#: on. Those are left out of the count, and every reader of the export (the count, the check
+#: before it, the written result and the verifier's recount) leaves out the same ones.
+BALLOT_STATUS = ("ip address", "0")
+
+
 def read_qualtrics(fh, quiet=False):
-    """Parse a raw Qualtrics CSV export: 3 header rows, then one row per ballot."""
+    """Parse a raw Qualtrics CSV export: 3 header rows, then one row per ballot. Responses
+    that are not voters' ballots (see BALLOT_STATUS) are left out."""
+    names, out, _ = read_qualtrics_full(fh, quiet=quiet)
+    return names, out
+
+
+def read_qualtrics_full(fh, quiet=False, include_all=False):
+    """As read_qualtrics, and also the responses left out: (names, ballots, left_out), where
+    left_out lists (row number in the file, its Status) for each. include_all counts them
+    too; only tools/live_dry_run.py does that, for ballots it recorded through the API."""
     rows = list(csv.reader(fh))
     if len(rows) < 3:
         sys.exit("That does not look like a Qualtrics export (fewer than 3 header rows).")
@@ -187,17 +204,23 @@ def read_qualtrics(fh, quiet=False):
     if not quiet:
         print("Detected candidates: " + ", ".join(f"{n} ({short[offer[n]]} / {short[rank[n]]})"
                                                   for n in names) + "\n")
-    out = []
-    for r in rows[3:]:
+    status_col = short.index("Status") if "Status" in short else None
+    out, left_out = [], []
+    for line, r in enumerate(rows[3:], start=4):
         if not any(x.strip() for x in r):
             continue
+        status = r[status_col].strip() if status_col is not None and status_col < len(r) else ""
+        if status and status.lower() not in BALLOT_STATUS:
+            left_out.append((line, status))
+            if not include_all:
+                continue
         row = {}
         for n in names:
             v = r[offer[n]].strip() if offer[n] < len(r) else ""
             row[f"yes_{n}"] = {"yes": "Y", "no": "N"}.get(v.lower(), "")
             row[f"rank_{n}"] = r[rank[n]].strip() if rank[n] < len(r) else ""
         out.append(row)
-    return names, out
+    return names, out, left_out
 
 
 DEMO = """id,yes_Ana,rank_Ana,yes_Ben,rank_Ben,yes_Cruz,rank_Cruz

@@ -631,11 +631,12 @@ class App:
     def do_progress(self):
         def then(c):
             self.count_lbl.config(text=f"{c['finished']} of {c['eligible']} have voted")
+            test = (f"    {c['test']} test response(s) in Qualtrics, not counted."
+                    if c.get("test") else "")
             self.quorum_lbl.config(
-                text=(f"{c['in_progress']} part-way through.    "
-                      f"Quorum is {c['quorum']} — "
-                      + ("met." if c["quorum_met"] else "NOT met yet.")))
-            self.say(f"{c['finished']} voted, {c['in_progress']} part-way through.")
+                text=(f"Quorum is {c['quorum']} — "
+                      + ("met." if c["quorum_met"] else "NOT met yet.") + test))
+            self.say(f"{c['finished']} voted." + test)
         self.work("Checking how the vote is going", self.run.progress, then)
 
     def do_close(self):

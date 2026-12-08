@@ -323,7 +323,8 @@ class VoteRun:
         c["quorum"] = self.s.meta["quorum"]
         c["quorum_met"] = c["finished"] >= self.s.meta["quorum"]
         self.s.log.note(f"{c['finished']} of {eligible} have voted"
-                        f" ({c['in_progress']} part-way through)", **c)
+                        + (f"; {c['test']} test response(s), not counted" if c["test"] else ""),
+                        **c)
         return c
 
     def close_ballot(self):
@@ -331,11 +332,11 @@ class VoteRun:
         before = self.q.counts(self.s.meta["survey_id"])
         self.q.deactivate(self.s.meta["survey_id"])
         after = self.q.counts(self.s.meta["survey_id"])
-        if before.get("in_progress"):
+        if before.get("test"):
             self.s.log.note(
-                f"{before['in_progress']} ballot(s) were part-way through when the vote was "
-                f"closed; those voters can still submit unless they are closed in Qualtrics",
-                in_progress=before["in_progress"])
+                f"{before['test']} test response(s) were in Qualtrics when the vote was closed "
+                f"(previews, test or API responses); they are not ballots and are not counted",
+                test=before["test"])
         self.s.complete("close", closed_with=after.get("finished"))
         return after
 

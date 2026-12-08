@@ -38,9 +38,11 @@ def check_export(path, eligible=None):
         out.append(("ok", "No voter identifiers in the export — the ballot was anonymous."))
 
     with open(path, newline="", encoding="utf-8-sig") as fh:
-        names, ballots = tally.read_qualtrics(fh, quiet=True)
+        names, ballots, left_out = tally.read_qualtrics_full(fh, quiet=True)
     out.append(("ok", f"{len(names)} candidates detected: " + ", ".join(names)))
     out.append(("ok", f"{len(ballots)} ballots in the file."))
+    if left_out:
+        out.append(("note", left_out_text(left_out)))
 
     a = tally.analyze(names, ballots)
     if a["spoiled"]:
@@ -90,11 +92,20 @@ def status_line(a):
     return "Order decided; no revote needed."
 
 
+def left_out_text(left_out):
+    """One sentence on the responses that are not voters' ballots, and are not counted."""
+    kinds = sorted({s for _, s in left_out})
+    rows = ", ".join(str(n) for n, _ in left_out[:12]) + (" …" if len(left_out) > 12 else "")
+    return (f"{len(left_out)} response(s) in the file are not ballots from voters (Qualtrics "
+            f"marks them {', '.join(repr(k) for k in kinds)}; rows {rows}) and are not counted. "
+            f"A preview of the survey, or a test response, is kept by Qualtrics like a ballot.")
+
+
 def build_report(path, eligible=None, title="Faculty candidate ballot", survey_id=None,
                  checks=None):
     """Returns (text, html) for a finished vote."""
     with open(path, newline="", encoding="utf-8-sig") as fh:
-        names, ballots = tally.read_qualtrics(fh, quiet=True)
+        names, ballots, left_out = tally.read_qualtrics_full(fh, quiet=True)
     a = tally.analyze(names, ballots)
     checks = checks if checks is not None else check_export(path, eligible)
     when = datetime.datetime.now().strftime("%d %B %Y, %H:%M")
@@ -108,6 +119,8 @@ def build_report(path, eligible=None, title="Faculty candidate ballot", survey_i
     L.append("")
     L.append(f"Ballots received: {len(ballots)}" +
              (f" of {eligible} eligible faculty (quorum {-(-eligible // 2)})" if eligible else ""))
+    if left_out:
+        L.append("Not counted: " + left_out_text(left_out))
     L.append("")
     L.append("Support for an offer")
     L.append(f"  {'candidate'.ljust(28)}{'yes':>5}{'no':>5}{'abstain':>9}   outcome")
@@ -174,6 +187,7 @@ def build_report(path, eligible=None, title="Faculty candidate ballot", survey_i
 <h1>{e(title)}</h1><p class="sub">Counted {when}{f" &middot; survey {e(survey_id)}" if survey_id else ""}</p>
 {"<div class='warn'>Some checks reported a problem — see the bottom of this page before relying on the result.</div>" if bad else ""}
 <p><b>Ballots received:</b> {len(ballots)}{f" of {eligible} eligible faculty (quorum {-(-eligible // 2)})" if eligible else ""}</p>
+{f"<p><b>Not counted:</b> {e(left_out_text(left_out))}</p>" if left_out else ""}
 <h2>Support for an offer</h2><table><tr><th>Candidate</th><th>Yes</th><th>No</th><th>Abstain</th><th>Outcome</th></tr>{rows_a}</table>
 <h2>Head-to-head counts</h2><table><tr><th>Pair</th><th>First</th><th>Second</th><th>Winner</th><th>Counted?</th></tr>{rows_p}</table>
 {"<h2>Ranking of qualifying candidates</h2><table><tr><th>#</th><th>Candidate</th><th>H2H wins</th><th>H2H votes</th><th>Yes</th></tr>" + rows_r + "</table><ul>" + steps + "</ul>" if q else ""}

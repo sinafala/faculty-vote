@@ -52,6 +52,12 @@ def err(code, message, status="401 - Unauthorized"):
 RANK_SELECTORS = ("DND", "RB", "HR", "VR", "SB")
 
 
+#: The Status the stand-in gives ballots recorded through the API. Live, Qualtrics counts them
+#: as "generated", not as respondents' ballots; which Status its export shows for them has not
+#: been seen yet (tools/live_dry_run.py reports it). "Imported" is the stand-in's guess.
+API_STATUS = "Imported"
+
+
 def export_from(s):
     """The CSV export Qualtrics gives (labels, three header rows) for ballots recorded through
     the API: a column per Yes/No question (its label), and one per candidate for the ranking
@@ -77,7 +83,7 @@ def export_from(s):
     w.writerow([json.dumps({"ImportId": f.lower()}) for f in fixed]
                + [json.dumps({"ImportId": i}) for i in ids])
     for n, v in enumerate(s["responses"], start=1):
-        row = ["2026-12-08 09:00:00", "2026-12-08 09:01:00", "IP Address", "100", "60", "True",
+        row = ["2026-12-08 09:00:00", "2026-12-08 09:01:00", API_STATUS, "100", "60", "True",
                "2026-12-08 09:01:00", f"R_fake{n:04d}"]
         for qid, cid in cols:
             q = s["questions"][qid]
@@ -156,7 +162,7 @@ class H(BaseHTTPRequestHandler):
                                                  "BallotBoxStuffingPrevention": "false",
                                                  "AnonymizeResponse": "No", "NoIndex": "Yes",
                                                  "SaveAndContinue": "true"},
-                                     "active": False, "finished": 0, "in_progress": 0}
+                                     "active": False, "finished": 0, "test": 0}
             return self._send(200, {"result": {"SurveyID": sid,
                                                "DefaultBlockID": nid("BL")}})
 
@@ -183,7 +189,7 @@ class H(BaseHTTPRequestHandler):
                 return self._send(400, err("QVAL_1", "The survey is not active",
                                            "400 - Bad Request"))
             s.setdefault("responses", []).append(dict(body.get("values") or {}))
-            s["finished"] += 1
+            s["test"] += 1                        # Qualtrics counts these as "generated"
             return self._send(200, {"result": {"responseId": nid("R")}})
 
         m = re.match(r"^/API/v3/surveys/([^/]+)/export-responses$", p)
@@ -294,7 +300,7 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, {"result": {
                 "name": s["name"], "isActive": s["active"],
                 "responseCounts": {"auditable": s["finished"],
-                                   "generated": s["in_progress"], "deleted": 0}}})
+                                   "generated": s["test"], "deleted": 0}}})
 
         return self._send(404, err("RTE_1", f"No such route {p}", "404 - Not Found"))
 

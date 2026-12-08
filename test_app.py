@@ -167,6 +167,43 @@ def main():
               all(e["operator_name"] == ADMIN for e in r.s.log.entries()))
         httpd.shutdown()
 
+        # ----------------------------------- previews and test responses are not ballots
+        print("\nPreviews and test responses are not counted")
+        import csv
+        with open(os.path.join(HERE, "practice", "export_1_clear_winner.csv"),
+                  encoding="utf-8") as fh:
+            table = list(csv.reader(fh))
+        st, text = table[0].index("Status"), table[1]
+        extra = []
+        for k in range(5):                    # five previews, all against the clear winner
+            row = list(table[3])
+            row[st] = "Survey Preview" if k < 4 else "Survey Test"
+            for i, t in enumerate(text):
+                if "offer to Ana Rivera" in t:
+                    row[i] = "No"
+                elif t.endswith(" - Ben Osei"):
+                    row[i] = "1"
+                elif t.endswith(" - Ana Rivera"):
+                    row[i] = "3"
+            extra.append(row)
+        doctored = os.path.join(tmp, "export_with_previews.csv")
+        with open(doctored, "w", encoding="utf-8", newline="") as fh:
+            csv.writer(fh).writerows(table + extra)
+        rp, httpdp = run_vote(tmp, doctored, "With previews")
+        check("the previews change nothing: the same winner",
+              rp.s.meta["result"]["order"] == res["order"], " > ".join(rp.s.meta["result"]["order"]))
+        check("and the same number of ballots", rp.s.meta["result"]["ballots"] == res["ballots"],
+              f"{rp.s.meta['result']['ballots']} against {res['ballots']}")
+        notes = " ".join(m for _, m in rp.check_data())
+        check("the check before counting says five responses are not counted",
+              "5 response(s) in the file are not ballots" in notes, notes[-90:])
+        with open(rp.s.path("result.txt"), encoding="utf-8") as fh:
+            check("so does the written result", "Not counted: 5 response(s)" in fh.read())
+        outp = rp.archive()
+        check("and the record verifies: the recount leaves out the same ones",
+              outp["verified"], "; ".join(f"{c}" for _, c, _ in outp["failures"]))
+        httpdp.shutdown()
+
         # ------------------------------------------------------------- a revote
         print("\nA tie, and the revote it causes")
         r2, httpd2 = run_vote(tmp, "export_3_tie_revote_needed.csv", "Tied vote")
