@@ -227,8 +227,8 @@ A step that fails does not move the vote on. Fix the cause and press the same bu
 
 The roles are R's (`aut`, `cre`, `cph`).
 
-Developed with the assistance of Claude (Anthropic) as a research assistant; every scientific
-decision is the author's, and the author reviewed everything it produced.
+Developed with the assistance of Claude (Anthropic) as a research assistant; every software
+development decision is the author's, and the author reviewed everything it produced.
 
 ## Licence
 

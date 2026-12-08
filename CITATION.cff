@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "If you use this software, please cite it as below.  Developed with the assistance of Claude (Anthropic) as a research assistant; every scientific decision is the author's, and the author reviewed everything it produced."
+message: "If you use this software, please cite it as below.  Developed with the assistance of Claude (Anthropic) as a research assistant; every software development decision is the author's, and the author reviewed everything it produced."
 title: "Faculty Vote: running a faculty-candidate ballot through Qualtrics, counting it, and leaving a record anyone can verify"
 type: software
 authors:

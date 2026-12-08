@@ -7,10 +7,16 @@ every request it makes — method, path, status, body sent, body returned — is
 log before the caller sees the answer. Credentials and bearer tokens are stripped by audit.py
 on the way in, so the log is safe to hand to anyone.
 
-The call sequence here is the one proven against the live OSU account on 7 December 2026:
-every route, request body and option in this file was run end to end and returned 200. Where
-Qualtrics needs a retry (survey indexing lag on export) that is built in, because it is not
-an error, it is how the service behaves.
+What has been proven against the live OSU account, and how (be exact here: an unproven
+request body is how 3.0.1's ranking question failed):
+- 7 December 2026, api_check.py: the token, creating a survey with a multiple-choice
+  question, the security settings, activation, contacts and mailing lists, individual
+  invitations, sharing, export and deletion.
+- 7 December 2026, tools/probe_ranking.py: the ranking question (Rank Order, radio buttons).
+  Until then it had only met the stand-in, which accepted a definition Qualtrics refuses.
+- Not yet proven live: a whole vote through the program (the live dry run will be).
+Where Qualtrics needs a retry (survey indexing lag on export) that is built in, because it
+is not an error, it is how the service behaves.
 
 Standard library only, so the app bundles cleanly on both Mac and Windows.
 """
@@ -293,27 +299,27 @@ class Qualtrics:
 
     @staticmethod
     def rank_question(names, tag="RANK"):
-        """Rank order as radio buttons, so a voter may leave a candidate unranked.
+        """Rank order as radio buttons (candidates against ranks), so a voter may leave a
+        candidate unranked.
 
         Not drag-and-drop: drag-and-drop forces every candidate into an order, and the
-        procedure allows a voter to decline to rank someone.
+        procedure allows a voter to decline to rank someone. Proven live on 7 December 2026
+        by tools/probe_ranking.py: Qualtrics accepted this and stored it as sent. (3.0.1 sent
+        the "SAVR" selector with Answers, which a Rank Order question does not take; it was
+        refused with QMST_1, and nothing had sent it to Qualtrics before.)
         """
         choices = {str(i + 1): {"Display": n} for i, n in enumerate(names)}
-        answers = {str(i + 1): {"Display": str(i + 1)} for i in range(len(names))}
         return {
             "QuestionText": ("Rank the candidates in order of preference (1 = most preferred). "
                              "You may leave a candidate unranked."),
             "DataExportTag": tag,
             "QuestionType": "RO",
-            "Selector": "SAVR",
+            "Selector": "RB",
             "SubSelector": "TX",
-            "Configuration": {"QuestionDescriptionOption": "UseText", "LabelPosition": "BELOW",
-                              "NumColumns": len(names)},
+            "Configuration": {"QuestionDescriptionOption": "UseText"},
             "QuestionDescription": "Preference ranking",
             "Choices": choices,
             "ChoiceOrder": list(choices.keys()),
-            "Answers": answers,
-            "AnswerOrder": list(answers.keys()),
             "Validation": {"Settings": {"ForceResponse": "OFF", "Type": "None"}},
             "Language": [],
         }
@@ -549,3 +555,9 @@ class Qualtrics:
 
     def delete_survey(self, sid):
         return self.call("DELETE", f"/survey-definitions/{sid}")
+
+    def submit_test_ballot(self, sid, values):
+        """Record a ballot through the API. For tools/live_dry_run.py only: in a real vote the
+        ballots come only from the invited voters, through their own links, and nothing in
+        the window calls this."""
+        return self.call("POST", f"/surveys/{sid}/responses", {"values": values})

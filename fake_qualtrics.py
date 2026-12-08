@@ -46,6 +46,66 @@ def err(code, message, status="401 - Unauthorized"):
                      "httpStatus": status, "requestId": nid("req")}}
 
 
+#: The real service's rule for a Rank Order question, as it answered 3.0.1 (7 December 2026):
+#: these selectors only, and no Answers. 3.0.1 sent "SAVR" with Answers; this stand-in
+#: accepted it, and so the offline tests could not see what Qualtrics refused.
+RANK_SELECTORS = ("DND", "RB", "HR", "VR", "SB")
+
+
+def export_from(s):
+    """The CSV export Qualtrics gives (labels, three header rows) for ballots recorded through
+    the API: a column per Yes/No question (its label), and one per candidate for the ranking
+    (the rank, blank when unranked), headed '<question> - <candidate>'."""
+    import csv
+    cols, text, ids = [], [], []
+    for qid, q in s["questions"].items():
+        if q.get("QuestionType") == "RO":
+            for cid in q.get("ChoiceOrder", []):
+                cols.append((qid, cid))
+                text.append(f"{q['QuestionText']} - {q['Choices'][cid]['Display']}")
+                ids.append(f"{qid}_{cid}")
+        else:
+            cols.append((qid, None))
+            text.append(q["QuestionText"])
+            ids.append(qid)
+    fixed = ["StartDate", "EndDate", "Status", "Progress", "Duration (in seconds)",
+             "Finished", "RecordedDate", "ResponseId"]
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(fixed + ids)
+    w.writerow(fixed + text)
+    w.writerow([json.dumps({"ImportId": f.lower()}) for f in fixed]
+               + [json.dumps({"ImportId": i}) for i in ids])
+    for n, v in enumerate(s["responses"], start=1):
+        row = ["2026-12-08 09:00:00", "2026-12-08 09:01:00", "IP Address", "100", "60", "True",
+               "2026-12-08 09:01:00", f"R_fake{n:04d}"]
+        for qid, cid in cols:
+            q = s["questions"][qid]
+            if cid is None:
+                choice = v.get(qid)
+                row.append(q["Choices"][str(choice)]["Display"] if choice else "")
+            else:
+                rank = v.get(f"{qid}_{cid}")
+                row.append(str(rank) if rank else "")
+        w.writerow(row)
+    return out.getvalue()
+
+
+def question_problems(q):
+    """The validation errors Qualtrics would give for a question definition ([] if none)."""
+    out = []
+    if q.get("QuestionType") == "RO":
+        if q.get("Selector") not in RANK_SELECTORS:
+            out.append({"Element": "Question.RO", "Field": "Selector", "Value": q.get("Selector"),
+                        "Description": "Selector must be one of the following: "
+                                       + ", ".join(f'"{s}"' for s in RANK_SELECTORS)})
+        for extra in ("Answers", "AnswerOrder"):
+            if extra in q:
+                out.append({"Element": "Question.RO", "Field": extra,
+                            "Description": f"Additional property {extra} is not allowed"})
+    return out
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -105,9 +165,26 @@ class H(BaseHTTPRequestHandler):
             s = STATE["surveys"].get(m.group(1))
             if s is None:
                 return self._send(404, err("RTE_3", "Survey not found", "404 - Not Found"))
+            problems = question_problems(body)
+            if problems:                              # as the real service answers (QMST_1)
+                return self._send(400, {"meta": {"httpStatus": "400 - Bad Request", "error": {
+                    "errorCode": "QMST_1", "errorMessage": "The request was invalid.",
+                    "validationErrors": problems}}})
             qid = f"QID{len(s['questions']) + 1}"
             s["questions"][qid] = body
             return self._send(200, {"result": {"QuestionID": qid}})
+
+        m = re.match(r"^/API/v3/surveys/([^/]+)/responses$", p)
+        if m:                                     # a ballot recorded through the API
+            s = STATE["surveys"].get(m.group(1))
+            if s is None:
+                return self._send(404, err("RTE_3", "Survey not found", "404 - Not Found"))
+            if not s["active"]:
+                return self._send(400, err("QVAL_1", "The survey is not active",
+                                           "400 - Bad Request"))
+            s.setdefault("responses", []).append(dict(body.get("values") or {}))
+            s["finished"] += 1
+            return self._send(200, {"result": {"responseId": nid("R")}})
 
         m = re.match(r"^/API/v3/surveys/([^/]+)/export-responses$", p)
         if m:
@@ -188,8 +265,12 @@ class H(BaseHTTPRequestHandler):
         m = re.match(r"^/API/v3/surveys/([^/]+)/export-responses/([^/]+)/file$", p)
         if m:
             buf = io.BytesIO()
-            with open(EXPORT_CSV, "rb") as fh:
-                data = fh.read()
+            s = STATE["surveys"].get(m.group(1)) or {}
+            if s.get("responses"):                # ballots recorded through the API
+                data = export_from(s).encode("utf-8")
+            else:                                 # otherwise the practice file given
+                with open(EXPORT_CSV, "rb") as fh:
+                    data = fh.read()
             with zipfile.ZipFile(buf, "w") as z:
                 z.writestr("responses.csv", data)
             blob = buf.getvalue()

@@ -20,8 +20,8 @@ AFFILIATION = "Department of Sociology, The Ohio State University"
 REPOSITORY = "https://github.com/sinafala/faculty-vote"
 LICENCE = "PolyForm Noncommercial License 1.0.0"
 AI_ASSISTANCE = ("Developed with the assistance of Claude (Anthropic) as a research assistant; "
-                 "every scientific decision is the author's, and the author reviewed everything "
-                 "it produced.")
+                 "every software development decision is the author's, and the author reviewed "
+                 "everything it produced.")
 
 
 def about_text():
