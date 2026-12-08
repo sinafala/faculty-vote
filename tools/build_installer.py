@@ -309,14 +309,70 @@ def _notarytool(command: list[str], auth: tuple[str, ...], *, json_out: bool = F
     return result
 
 
+#: How long to wait for Apple's notary service before submitting again, and how many tries.
+#: Apple sometimes holds a submission for most of an hour while a fresh one goes through in
+#: minutes (3.0.1's Apple-silicon build did). Eight tries of five minutes fit in the job's 60.
+NOTARY_WAIT = "5m"
+NOTARY_TRIES = 8
+FINISHED = ("Accepted", "Invalid", "Rejected")
+
+
+def notarise_with_retries(submit, wait, info, tries=NOTARY_TRIES, say=print) -> dict:
+    """Notarise, submitting again whenever Apple has not answered within NOTARY_WAIT.
+
+    submit() makes a submission and returns its id; wait(id) waits up to NOTARY_WAIT for it;
+    info(id) returns its {"id", "status", ...}. After each wait every submission so far is
+    asked about, since an earlier one may have finished in the meantime, and any accepted one
+    serves: the ticket is found by the file's hash, whichever submission earned it. A
+    rejection is a fault, not a delay, so it is returned at once for the caller to report.
+    Raises if every try is used up with nothing finished.
+    """
+    pending = []
+    for n in range(1, tries + 1):
+        sid = submit()
+        pending.append(sid)
+        say(f"notarisation: submission {sid} (try {n} of {tries}); waiting up to "
+            f"{NOTARY_WAIT}")
+        try:
+            wait(sid)
+        except RuntimeError as e:                       # a timed-out wait is not the answer
+            say(f"notarisation: {e}")
+        for earlier in pending:
+            result = info(earlier)
+            if result.get("status") in FINISHED:
+                return dict(result, tries=n)
+        say(f"notarisation: Apple has not finished with {len(pending)} submission(s) yet; "
+            + ("submitting again" if n < tries else "giving up"))
+    raise RuntimeError(f"Apple's notary service had not finished any of {tries} submissions "
+                       f"({', '.join(pending)}) after {NOTARY_WAIT} each. Run the job again "
+                       f"later.")
+
+
 def notarise_dmg(dmg: Path, identity: str, auth: tuple[str, ...]) -> dict:
     subprocess.run(["codesign", "--force", "--timestamp", "--sign", identity, str(dmg)],
                    check=True)
-    print(f"xcrun notarytool submit {dmg.name} --wait (credentials not shown)", flush=True)
-    result = _notarytool(["submit", str(dmg), "--wait", "--output-format", "json"], auth,
-                         json_out=True)
-    if not isinstance(result, dict) or not result.get("id"):
-        raise RuntimeError(f"notarytool submit gave no submission: {result!r}")
+
+    def submit():
+        print(f"xcrun notarytool submit {dmg.name} --no-wait (credentials not shown)",
+              flush=True)
+        r = _notarytool(["submit", str(dmg), "--no-wait", "--output-format", "json"], auth,
+                        json_out=True)
+        if not isinstance(r, dict) or not r.get("id"):
+            raise RuntimeError(f"notarytool submit gave no submission: {r!r}")
+        return r["id"]
+
+    def wait(sid):
+        _notarytool(["wait", sid, "--timeout", NOTARY_WAIT, "--output-format", "json"], auth,
+                    json_out=True)
+
+    def info(sid):
+        r = _notarytool(["info", sid, "--output-format", "json"], auth, json_out=True)
+        return r if isinstance(r, dict) else {"id": sid, "status": None}
+
+    def say(text):
+        print(text, flush=True)
+
+    result = notarise_with_retries(submit, wait, info, say=say)
     if result.get("status") != "Accepted":
         log = dmg.with_suffix(".notary-log.json")
         _notarytool(["log", result["id"], str(log)], auth)
@@ -326,7 +382,7 @@ def notarise_dmg(dmg: Path, identity: str, auth: tuple[str, ...]) -> dict:
     subprocess.run(["xcrun", "stapler", "validate", str(dmg)], check=True)
     subprocess.run(["spctl", "-a", "-t", "open", "--context", "context:primary-signature",
                     "-vv", str(dmg)], check=True)
-    return {"id": result["id"], "status": result["status"]}
+    return {"id": result["id"], "status": result["status"], "tries": result["tries"]}
 
 
 def check_notarised_app(dmg: Path) -> str:

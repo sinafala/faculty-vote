@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""
+test_build.py — the parts of the build that only a real release would otherwise exercise.
+
+Notarisation retries: Apple's notary service sometimes holds a submission for most of an
+hour while a fresh one goes through in minutes (3.0.1's Apple-silicon build did, and its job
+ran out of time). tools/build_installer.py submits again after five minutes; these checks
+drive that logic against a stand-in for Apple.
+
+    python3 test_build.py
+"""
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "tools"))
+
+import build_installer as B
+
+PASSED = FAILED = 0
+
+
+def check(label, ok, detail=""):
+    global PASSED, FAILED
+    print(("  ok   " if ok else "  FAIL ") + label + (f"   [{detail}]" if detail else ""))
+    PASSED += bool(ok)
+    FAILED += (not ok)
+    return ok
+
+
+class Apple:
+    """A stand-in notary service. answers maps a submission (1, 2, …) to the status it shows
+    at each time it is asked about; a missing answer means "In Progress"."""
+
+    def __init__(self, answers=None, wait_fails=False):
+        self.answers = answers or {}
+        self.asked = {}
+        self.submitted = []
+        self.wait_fails = wait_fails
+
+    def submit(self):
+        sid = f"s{len(self.submitted) + 1}"
+        self.submitted.append(sid)
+        return sid
+
+    def wait(self, sid):
+        if self.wait_fails:
+            raise RuntimeError("notarytool wait failed (exit status 1): timed out")
+
+    def info(self, sid):
+        n = self.asked[sid] = self.asked.get(sid, 0) + 1
+        seq = self.answers.get(sid, [])
+        status = seq[min(n, len(seq)) - 1] if seq else "In Progress"
+        return {"id": sid, "status": status, "message": f"{status} by the stand-in"}
+
+    def run(self, tries=B.NOTARY_TRIES):
+        said = []
+        return B.notarise_with_retries(self.submit, self.wait, self.info, tries=tries,
+                                       say=said.append), said
+
+
+def main():
+    import textout
+    textout.utf8()
+
+    print("\nNotarisation, submitting again when Apple is slow")
+    a = Apple({"s1": ["Accepted"]})
+    r, _ = a.run()
+    check("accepted at once: one submission", r["status"] == "Accepted" and r["tries"] == 1
+          and a.submitted == ["s1"], f"{a.submitted}")
+
+    a = Apple({"s2": ["Accepted"]})
+    r, said = a.run()
+    check("the first held up, a second submission is accepted",
+          r["id"] == "s2" and r["tries"] == 2 and a.submitted == ["s1", "s2"],
+          f"{r['id']}, {a.submitted}")
+    check("it says it is submitting again", any("submitting again" in s for s in said))
+
+    a = Apple({"s1": ["In Progress", "Accepted"]})
+    r, _ = a.run()
+    check("an earlier submission that finishes meanwhile is used",
+          r["id"] == "s1" and r["status"] == "Accepted" and r["tries"] == 2, f"{r}")
+
+    a = Apple({"s1": ["Invalid"]})
+    r, _ = a.run()
+    check("a rejection is returned at once, not retried",
+          r["status"] == "Invalid" and a.submitted == ["s1"], f"{a.submitted}")
+
+    a = Apple({"s3": ["Accepted"]}, wait_fails=True)
+    r, _ = a.run()
+    check("a wait that times out with an error is not taken as the answer",
+          r["id"] == "s3" and r["tries"] == 3, f"{r['id']}")
+
+    a = Apple()
+    try:
+        a.run(tries=3)
+        check("when Apple never answers, it gives up with a clear message", False, "it did not")
+    except RuntimeError as e:
+        check("when Apple never answers, it gives up with a clear message",
+              "had not finished any of 3 submissions" in str(e) and "s1, s2, s3" in str(e),
+              str(e)[:70])
+
+    print("\nThe retries fit in the job's time")
+    with open(os.path.join(HERE, ".github", "workflows", "release.yml"), encoding="utf-8") as fh:
+        flow = fh.read()
+    build = re.search(r"\n  build:\n(.*?)\n  [a-z]+:\n", flow, re.DOTALL)
+    limit = int(re.search(r"timeout-minutes:\s*(\d+)", build.group(1)).group(1)) if build else 0
+    minutes = int(B.NOTARY_WAIT.rstrip("m")) * B.NOTARY_TRIES
+    check("every try's wait, with 15 minutes for the rest of the build, fits in the job",
+          minutes + 15 <= limit, f"{B.NOTARY_TRIES} × {B.NOTARY_WAIT} = {minutes} min; "
+                                 f"job limit {limit} min")
+
+    print(f"\n{PASSED} passed, {FAILED} failed")
+    return 1 if FAILED else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

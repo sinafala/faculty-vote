@@ -194,6 +194,7 @@ python3 test_qualtrics.py    # the Qualtrics client, over real HTTP to a stand-i
 python3 test_app.py          # a whole vote, driven through the app's own logic
 python3 test_gui.py          # the real window, clicked through a whole vote
 python3 test_authorship.py   # authors, licence and repository stated alike everywhere
+python3 test_build.py        # the build's notarisation retries, against a stand-in Apple
 python3 ballot_app.py --self-test     # what the built program checks about itself
 ```
 

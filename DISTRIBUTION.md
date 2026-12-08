@@ -44,6 +44,15 @@ credential-shaped file is in the build, **runs the finished program's own self-t
 the built program**, makes the installer, and writes `dist/build-report.json` with every file's
 SHA-256 and — for a signed build — which form of credentials was used, never a value.
 
+**Notarisation is retried.** Apple's notary service sometimes holds a submission for most of
+an hour while a fresh one goes through in minutes; on 7 December 2026 that ran 3.0.1's
+Apple-silicon job out of time. So the tool submits without waiting, waits up to five minutes,
+and then asks about every submission so far. Any accepted one serves, because the ticket is
+found by the file's hash. If none has finished, it submits again, up to eight times (40
+minutes, inside the job's 60). A rejection stops it at once, with Apple's log beside the
+`.dmg`. The report records how many tries it took. `test_build.py` checks this logic
+against a stand-in for Apple.
+
 That self-test is the step worth keeping. It is what catches a module PyInstaller failed to
 collect: the window would open and then fail at the moment someone counted a ballot.
 

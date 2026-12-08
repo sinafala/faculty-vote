@@ -92,6 +92,7 @@ jobs:
           python test_qualtrics.py
           python test_app.py
           python test_authorship.py
+          python test_build.py
 
       - name: The window's tests (macOS)
         if: runner.os == 'macOS'

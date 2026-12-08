@@ -16,7 +16,8 @@ Python standard library only. The repository is **public**.
 ```bash
 PY=~/.venvs/faculty-vote/bin/python
 $PY test_audit.py && $PY test_qualtrics.py && $PY test_app.py \
-  && $PY test_authorship.py && $PY test_gui.py && $PY ballot_app.py --self-test
+  && $PY test_authorship.py && $PY test_build.py && $PY test_gui.py \
+  && $PY ballot_app.py --self-test
 ```
 
 None touches the network. All must pass before a commit; CI only confirms them.
