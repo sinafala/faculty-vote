@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Each tab shows where it stands.** A task's button has a yellow edge until the task is
+  done, then a green one. A strip under the buttons names what is still to do on the tab;
+  when its tasks are complete it turns green and shows a Next button to the tab that
+  follows. The window still fits a 13-inch laptop's screen.
+- **The line about the running step names it** ("Checking the ballot: finished.") and sits
+  with the log it describes. A bare "Done." in the corner read as "this tab is done".
+- **"View it in Qualtrics" is gone.** Nobody can open the service account's surveys in
+  Qualtrics, so the button led nowhere, and a failed check cannot be "put right in
+  Qualtrics". The advice is now: check again after a minute, and if it still fails, begin
+  the vote again in a new folder.
 - **The voters' addresses can be typed in** instead of chosen as a file: "Type the addresses
   instead…" on the Voters tab. One address per line, or pasted from an email's To line, with
   or without names. A line with no address is reported by its line number. The typed list

@@ -519,6 +519,53 @@ def main():
             check("a folder that already holds a vote is refused", True, str(e)[:34] + "…")
         httpd5.shutdown()
 
+        # ------------------------------------------------------- each tab's tasks
+        print("\nEach tab's tasks: what is still to do, and where Next leads")
+        import guide
+        all_steps = {"create", "build", "preflight", "load_voters", "open", "invite", "close",
+                     "download", "count"}
+        st = guide.tab_status("start", False, False, set())
+        check("with nothing done, the Start tab lists both its tasks",
+              st["state"] == "todo" and st["todo"] == ["check", "new"] and st["next"] is None)
+        st = guide.tab_status("start", True, False, {"create"})
+        check("a vote opened without checking the connection still has that to do",
+              st["todo"] == ["check"], f"{st['todo']}")
+        st = guide.tab_status("start", True, True, {"create"})
+        check("with both done, Start is complete and Next leads to Build",
+              st["state"] == "done" and st["next"] == "build" and "complete" in st["text"])
+        check("the other tabs wait for a vote",
+              guide.tab_status("run", False, False, set())["state"] == "idle")
+        st = guide.tab_status("build", True, True, {"create", "build"})
+        check("Build is not complete until the ballot has passed its check",
+              st["state"] == "todo" and st["todo"] == ["preflight"])
+        check("then Next leads to Voters",
+              guide.tab_status("build", True, True, {"create", "build", "preflight"})["next"]
+              == "voters")
+        check("Run needs the ballot opened, the invitations sent and the ballot closed",
+              guide.tab_status("run", True, True, {"create", "build", "preflight",
+                                                   "load_voters", "open"})["todo"]
+              == ["invite", "close"])
+        check("after a clear result, Next skips the Revote tab",
+              guide.tab_status("result", True, True, all_steps, {"tied": []})["next"] == "rec")
+        tie = {"tied": [["Ana", "Ben"]]}
+        check("after a tie, Next leads to the Revote tab",
+              guide.tab_status("result", True, True, all_steps, tie)["next"] == "revote")
+        check("where starting the revote is the task",
+              guide.tab_status("revote", True, True, all_steps, tie)["todo"] == ["revote"])
+        check("and is done once it has started",
+              guide.tab_status("revote", True, True, all_steps, tie, ["revote-1"])["state"]
+              == "done")
+        check("with no tie the Revote tab says none is needed, and leads on",
+              guide.tab_status("revote", True, True, all_steps, {"tied": []})["next"] == "rec")
+        check("before any result the Revote tab has nothing to do",
+              guide.tab_status("revote", True, True, {"create"})["state"] == "idle")
+        st = guide.tab_status("rec", True, True, all_steps | {"archive"}, {"tied": []})
+        check("a sealed record is the end: complete, with no Next",
+              st["state"] == "done" and st["next"] is None and "finished" in st["text"])
+        check("an optional button is never a task",
+              guide.button_state("preview", True, True, set()) == "idle"
+              and guide.button_state("revote", True, True, all_steps, {"tied": []}) == "idle")
+
         # ---------------------------------------------- listing past votes
         print("\nFinding earlier votes")
         rows = votecontrol.list_sessions(os.path.join(tmp, "records"))

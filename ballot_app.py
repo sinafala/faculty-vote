@@ -44,6 +44,9 @@ APP = "Faculty candidate vote"
 MONO = ("Menlo", 11) if sys.platform == "darwin" else ("Consolas", 10)
 NAVY = "#1f3864"
 MAXC = 6
+#: A step still to do, a step done, and a step that is not a task at present: the edge round
+#: a step's button, and the strip under each tab's buttons. (The words say it too.)
+TODO, DONE, IDLE = "#f2c94c", "#6fcf97", "#d3d3d3"
 
 
 class App:
@@ -68,6 +71,9 @@ class App:
         # first-time user meets it without looking for it.
         self.guide_each = tk.BooleanVar(value=config.get("guide", "on") != "off")
         self.typed_voters = ""                # what was last typed into the voter-list box
+        self.connected = False                # the credentials have been checked this session
+        self.step_name = ""                   # the step last started, for the line by the log
+        self.halos, self.strips, self.next_btns = {}, {}, {}
         self.fields = {}
         self.guides = {}
 
@@ -103,8 +109,15 @@ class App:
         self.build_record()
 
         box = ttk.LabelFrame(root, text="What has happened")
-        self.log = tk.Text(box, height=6, wrap="word", font=MONO)
-        sb = ttk.Scrollbar(box, command=self.log.yview)
+        # The line about the step now running belongs with the log it describes, and names
+        # its step: "Checking the ballot: finished." A bare "Done." in a corner of the window
+        # read as "this tab is done".
+        self.state_lbl = ttk.Label(box, text="No step is running.", foreground="#444")
+        self.state_lbl.pack(anchor="w", padx=6, pady=(2, 2))
+        logbox = ttk.Frame(box)
+        logbox.pack(fill="both", expand=True)
+        self.log = tk.Text(logbox, height=6, wrap="word", font=MONO)
+        sb = ttk.Scrollbar(logbox, command=self.log.yview)
         self.log.configure(yscrollcommand=sb.set)
         self.log.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
@@ -117,8 +130,6 @@ class App:
         box.pack(side="bottom", fill="both", expand=True, padx=12, pady=(8, 4))
         self.nb.pack_forget()
         self.nb.pack(fill="both", expand=True, padx=12)
-        self.state_lbl = ttk.Label(bar, text="Ready.")
-        self.state_lbl.pack(side="left")
         ttk.Button(bar, text="About", command=self.show_about).pack(side="right")
         ttk.Button(bar, text="Copy", command=self.copy_log).pack(side="right", padx=(0, 6))
         ttk.Button(bar, text="Clear", command=lambda: self.log.delete("1.0", "end")).pack(
@@ -170,16 +181,37 @@ class App:
             self.fields[key] = e
         if button:
             ttk.Button(parent, text=button, command=cmd).grid(row=r * 2, column=2, padx=4)
-        if hint:
+        if hint and not button:               # beside the box: a line of its own costs height
+            ttk.Label(parent, text=hint, foreground="#666").grid(
+                row=r * 2, column=2, sticky="w", padx=(4, 0))
+        elif hint:
             ttk.Label(parent, text=hint, foreground="#666").grid(
                 row=r * 2 + 1, column=1, columnspan=2, sticky="w", pady=(0, 4))
         return e
 
     def button(self, parent, key, text, cmd, step=None, side="left"):
-        b = ttk.Button(parent, text=text, command=cmd)
-        b.pack(side=side, padx=(0, 8), pady=6)
+        """A button of the window. One that is a task of its tab sits in a coloured edge:
+        yellow while the task is to do, green once done (see refresh_flow)."""
+        holder = parent
+        if key == "open" or any(key in keys for keys in guide_mod.REQUIRED.values()):
+            holder = tk.Frame(parent, bg=TODO, padx=3, pady=3)
+            holder.pack(side=side, padx=(0, 8), pady=4)
+            self.halos[key] = holder
+        b = ttk.Button(holder, text=text, command=cmd)
+        if holder is parent:
+            b.pack(side=side, padx=(0, 8), pady=6)
+        else:
+            b.pack()
         self.buttons[key] = (b, step)
         return b
+
+    def strip(self, parent, tab):
+        """The place under a tab's buttons that says what is still to do on the tab, or that
+        its tasks are complete, with the Next button (filled in by refresh_flow)."""
+        f = ttk.Frame(parent)
+        f.pack(fill="x", pady=(6, 4))
+        self.strips[tab] = f
+        return f
 
     def say(self, text):
         self.log.insert("end", text.rstrip() + "\n")
@@ -188,7 +220,7 @@ class App:
     def copy_log(self):
         self.root.clipboard_clear()
         self.root.clipboard_append(self.log.get("1.0", "end"))
-        self.state_lbl.config(text="Copied.")
+        self.state_lbl.config(text="The log was copied.")
 
     def show_about(self):
         import version as version_mod
@@ -251,7 +283,7 @@ class App:
                    hint="normally the department's administrative assistant", key="operator")
         self.field(g, 1, "Qualtrics client id", self.client_id, key="client_id")
         self.field(g, 2, "Qualtrics client secret", self.secret, show="•",
-                   hint="held in this window only — never written to disk", key="secret")
+                   hint="held in this window only, never written to disk", key="secret")
         self.field(g, 3, "Data centre", self.datacenter, hint="pdx1 for Ohio State",
                    key="datacenter")
 
@@ -260,6 +292,7 @@ class App:
         self.button(bar, "check", "Check the connection", self.do_check)
         self.button(bar, "new", "Begin a new vote…", self.do_new)
         self.button(bar, "open", "Open a vote already under way…", self.do_open)
+        self.strip(t, "start")
 
     def build_build(self):
         t = self.tabs["build"]
@@ -277,8 +310,8 @@ class App:
         bar.pack(fill="x")
         self.button(bar, "build", "Create the ballot in Qualtrics", self.do_build, "build")
         self.button(bar, "preflight", "Check the ballot", self.do_preflight, "preflight")
-        self.button(bar, "openweb", "View it in Qualtrics", self.do_open_survey)
-        self.checks = tk.Text(t, height=8, wrap="word", font=MONO)
+        self.strip(t, "build")
+        self.checks = tk.Text(t, height=6, wrap="word", font=MONO)
         self.checks.pack(fill="both", expand=True, pady=(10, 0))
 
     def build_voters(self):
@@ -299,6 +332,7 @@ class App:
         self.button(bar, "preview", "Look at the file first", self.do_preview)
         self.button(bar, "loadvoters", "Load them into Qualtrics", self.do_load_voters,
                     "load_voters")
+        self.strip(t, "voters")
 
     def build_run(self):
         t = self.tabs["run"]
@@ -316,6 +350,7 @@ class App:
         self.button(bar, "invite", "Send the invitations", self.do_invite, "invite")
         self.button(bar, "progress", "Refresh the count", self.do_progress)
         self.button(bar, "close", "Close the ballot", self.do_close, "close")
+        self.strip(t, "run")
         self.count_lbl = ttk.Label(t, text="", font=("", 20, "bold"), foreground=NAVY)
         self.count_lbl.pack(anchor="w", pady=(16, 2))
         self.quorum_lbl = ttk.Label(t, text="", foreground="#444")
@@ -335,7 +370,8 @@ class App:
         self.button(bar, "checkdata", "Look them over", self.do_check_data)
         self.button(bar, "count", "Count them", self.do_count, "count")
         self.button(bar, "openreport", "Open the written result", self.do_open_result)
-        self.result_txt = tk.Text(t, height=8, wrap="word", font=MONO)
+        self.strip(t, "result")
+        self.result_txt = tk.Text(t, height=6, wrap="word", font=MONO)
         self.result_txt.pack(fill="both", expand=True, pady=(10, 0))
 
     def build_revote(self):
@@ -352,6 +388,7 @@ class App:
         bar = ttk.Frame(t)
         bar.pack(fill="x")
         self.button(bar, "revote", "Start the revote", self.do_revote, "revote")
+        self.strip(t, "revote")
 
     def build_record(self):
         t = self.tabs["rec"]
@@ -369,7 +406,8 @@ class App:
         self.button(bar, "archive", "Seal and verify the record", self.do_archive, "archive")
         self.button(bar, "openaudit", "Open the audit report", self.do_open_audit)
         self.button(bar, "openfolder", "Show the folder", self.do_open_folder)
-        self.rec_txt = tk.Text(t, height=8, wrap="word", font=MONO)
+        self.strip(t, "rec")
+        self.rec_txt = tk.Text(t, height=6, wrap="word", font=MONO)
         self.rec_txt.pack(fill="both", expand=True, pady=(10, 0))
 
     # -------------------------------------------------------------- the engine
@@ -384,6 +422,7 @@ class App:
             else:
                 on = r.can(step)[0]
             btn.state(["!disabled"] if (on and not self.busy) else ["disabled"])
+        self.refresh_flow()
         if r is None:
             self.title_lbl.config(text="No vote open")
             self.next_lbl.config(text="Begin a new vote, or open one already under way.")
@@ -414,6 +453,49 @@ class App:
         else:
             self.revote_lbl.config(text="")
 
+    def flow_facts(self):
+        """What guide.py needs to know to say where each tab stands."""
+        m = self.run.s.meta if self.run else {}
+        return {"vote_open": self.run is not None, "connected": self.connected,
+                "done": self.progress()[0], "result": m.get("result"),
+                "revotes": m.get("revotes") or []}
+
+    def refresh_flow(self):
+        """Colour each task's button (yellow to do, green done), and under each tab's buttons
+        say what is still to do, or that the tab's tasks are complete with a Next button."""
+        facts = self.flow_facts()
+        colour = {"todo": TODO, "done": DONE, "idle": IDLE}
+        for key, halo in self.halos.items():
+            halo.config(bg=colour[guide_mod.button_state(key, **facts)])
+        self.next_btns = {}
+        for tab, frame in self.strips.items():
+            for w in frame.winfo_children():
+                w.destroy()
+            st = guide_mod.tab_status(tab, **facts)
+            bg = colour[st["state"]]
+            box = tk.Frame(frame, bg=bg, padx=10, pady=6)
+            box.pack(fill="x")
+            text = ("✓  " if st["state"] == "done" else "") + st["text"]
+            if st["todo"]:
+                text += "   " + "   ·   ".join(
+                    guide_mod.TASK_NAME.get(k) or self.buttons[k][0].cget("text").rstrip("…")
+                    for k in st["todo"])
+            tk.Label(box, text=text, bg=bg, fg="#222222", font=("", 13, "bold"), anchor="w",
+                     justify="left", wraplength=600 if st["next"] else 860).pack(side="left")
+            if st["next"]:
+                name = guide_mod.BY_TAB[st["next"]].name
+                b = tk.Label(box, text=f"Next: the {name} tab  ▸", bg="#1b6e3c", fg="white",
+                             font=("", 14, "bold"), padx=18, pady=7, cursor="hand2",
+                             takefocus=1)
+                b.pack(side="right")
+                for event in ("<Button-1>", "<Return>", "<space>"):
+                    b.bind(event, lambda _e, t=st["next"]: self.go_to_tab(t))
+                self.next_btns[tab] = b
+
+    def go_to_tab(self, tab):
+        """Show a tab (its guide opens if the guide is set to start on each tab)."""
+        self.nb.select(self.tabs[tab])
+
     def refresh_guides(self):
         """Redraw any guide that is open, so its 'done' and 'do this now' marks stay true."""
         for g in self.guides.values():
@@ -430,7 +512,8 @@ class App:
             return
         self.busy = True
         self.refresh()
-        self.state_lbl.config(text=label + "…")
+        self.step_name = label
+        self.state_lbl.config(text=f"{label}: working…")
         self.say(f"\n— {label}")
 
         def worker():
@@ -449,10 +532,11 @@ class App:
                 self.busy = False
                 if err:
                     self.say("PROBLEM — " + err.rstrip())
-                    self.state_lbl.config(text="Stopped. See the message below.")
+                    self.state_lbl.config(
+                        text=f"{self.step_name}: stopped. The reason is below.")
                     messagebox.showerror(APP, err[:1500])
                 else:
-                    self.state_lbl.config(text="Done.")
+                    self.state_lbl.config(text=f"{self.step_name}: finished.")
                     if then:
                         try:
                             then(out)
@@ -490,6 +574,7 @@ class App:
             return q.check_access()
 
         def then(who):
+            self.connected = True
             config.save(datacenter=self.datacenter.get().strip())
             self.say(f"Connected as {who['user']} ({who['email']}) in {who['datacenter']}.")
             self.say("Credentials are good. You can begin a vote.")
@@ -564,16 +649,11 @@ class App:
             if passed:
                 self.say(f"All {len(checks)} checks passed. The ballot is fit to use.")
             else:
-                self.say("The ballot is NOT fit to use yet. The failures are listed on the "
-                         "Build tab. Fix them in Qualtrics, then check again.")
+                self.say("The ballot is NOT fit to use. The failures are listed on the Build "
+                         "tab. Wait a minute and check again. If it still fails, this ballot "
+                         "cannot be used: copy this log to whoever looks after the program, "
+                         "and begin the vote again in a new folder.")
         self.work("Checking the ballot", self.run.preflight, then)
-
-    def do_open_survey(self):
-        url = (self.run.s.meta.get("survey_url") if self.run else None)
-        if url:
-            webbrowser.open(url)
-        else:
-            messagebox.showinfo(APP, "There is no ballot yet.")
 
     def do_type_voters(self):
         """Type or paste the voters' addresses, instead of choosing a file."""

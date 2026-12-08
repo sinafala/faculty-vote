@@ -71,6 +71,12 @@ voters**: an Excel workbook (`.xlsx`) or a CSV file with an email column.
 The tabs are the vote, in order. A button is live only when its step is the one the
 procedure allows next — so the order cannot be got wrong.
 
+**What is done, and what is next.** A step that is one of its tab's tasks has a yellow edge
+round its button until it is done, then a green one. Under each tab's buttons a strip says
+what is still to do on the tab; when its tasks are complete, the strip turns green and shows
+a **Next** button to the tab that follows (after a tie, the Revote tab; otherwise straight to
+Record). The line above the log names the step it reports: "Checking the ballot: finished."
+
 **The guide.** Every tab has **Guide me through this tab**: one step at a time, first what
 to prepare before the tab, then what to do on it, each marked done or "do this now" from the
 vote's own record. With **Start the guide on each tab** ticked (at the bottom of the window;

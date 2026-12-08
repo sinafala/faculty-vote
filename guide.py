@@ -66,12 +66,11 @@ GUIDES = (
              "question for each candidate and one ranking question, with the security "
              "settings applied.", step="build", points_to="build"),
         Step("Check the ballot",
-             "Click Check the ballot. Every line should say ok. If one fails it says which: "
-             "put it right in Qualtrics and check again. Nothing reaches any voter until "
-             "this passes.", step="preflight", points_to="preflight"),
-        Step("Look at it, if you like",
-             "View it in Qualtrics opens the ballot in your browser. Change nothing there "
-             "unless a check asked you to.", points_to="openweb"),
+             "Click Check the ballot. Every line should say ok, and nothing reaches any voter "
+             "until it does. If a line fails, wait a minute and check again. If it still "
+             "fails, this ballot cannot be used: copy the log (the Copy button) to whoever "
+             "looks after the program, and begin the vote again in a new folder.",
+             step="preflight", points_to="preflight"),
     )),
     TabGuide("voters", "Voters", (
         Step("Prepare the voter list",
@@ -164,8 +163,9 @@ NEW_VOTE = (
 
 #: The Quick Guide's last section.
 GOOD_TO_KNOW = (
-    ("The buttons light up in order. A step taken out of order is refused, and the refusal "
-     "is itself recorded."),
+    ("A step's button has a yellow edge until the step is done, then a green one. When a "
+     "tab's tasks are complete, a Next button leads to the next tab. A step taken out of "
+     "order is refused, and the refusal is recorded."),
     ("Everything is written to the vote's folder as it happens. To carry on another day, or "
      "on another computer, use Open a vote already under way… on the Start tab."),
     ("If anything goes wrong, the box at the bottom of the window says what. The Copy button "
@@ -178,6 +178,70 @@ GOOD_TO_KNOW = (
 BY_TAB = {g.tab: g for g in GUIDES}
 #: The tab where each session step is taken.
 TAB_OF_STEP = {s.step: g.tab for g in GUIDES for s in g.steps if s.step}
+
+
+# --------------------------------------------------------------- each tab's tasks
+#: The buttons a tab needs clicked before its tasks are complete, in order (keys of the
+#: window's buttons). Every other button on the tab is optional.
+REQUIRED = {"start": ("check", "new"), "build": ("build", "preflight"),
+            "voters": ("loadvoters",), "run": ("open_ballot", "invite", "close"),
+            "result": ("download", "count"), "revote": ("revote",), "rec": ("archive",)}
+#: The session step each of those buttons completes.
+STEP_OF_BUTTON = {"build": "build", "preflight": "preflight", "loadvoters": "load_voters",
+                  "open_ballot": "open", "invite": "invite", "close": "close",
+                  "download": "download", "count": "count", "archive": "archive"}
+#: How a task is named in "Still to do", where the button's own words would not do.
+TASK_NAME = {"new": "Begin a new vote, or open one already under way"}
+AFTER = {"start": "build", "build": "voters", "voters": "run", "run": "result"}
+
+
+def button_state(key, vote_open, connected, done, result=None, revotes=()):
+    """'todo', 'done' or 'idle' for one of the window's buttons: is its task still to do,
+    done, or not a task at present? Optional buttons are always 'idle'."""
+    if key == "check":
+        return "done" if connected else "todo"
+    if key in ("new", "open"):
+        return "done" if vote_open else "todo"
+    if key == "revote":
+        if not (result and result.get("tied")):
+            return "idle"                             # nothing is tied: no revote to start
+        return "done" if revotes else "todo"
+    if key in STEP_OF_BUTTON:
+        return "done" if STEP_OF_BUTTON[key] in done else "todo"
+    return "idle"
+
+
+def tab_status(tab, vote_open, connected, done, result=None, revotes=()):
+    """Where a tab stands, for the strip under its buttons:
+
+    {"state": "todo" | "done" | "idle", "todo": the buttons still to click, "next": the tab
+    that follows (None if none), "text": what to say}. A tab is 'done' only when every one
+    of its tasks is; 'idle' when there is nothing to do on it at present.
+    """
+    def out(state, text, todo=(), nxt=None):
+        return {"state": state, "todo": list(todo), "next": nxt, "text": text}
+
+    if tab != "start" and not vote_open:
+        return out("idle", "Begin or open a vote on the Start tab first.")
+    tied = bool(result and result.get("tied"))
+    if tab == "revote":
+        if not result:
+            return out("idle", "Nothing to do here unless the result calls for a revote.")
+        if not tied:
+            return out("done", "No revote is needed for this vote.", nxt="rec")
+        if not revotes:
+            return out("todo", "Still to do on this tab:", todo=["revote"])
+        return out("done", "The revote has been started. It is a vote of its own, in a folder "
+                           "inside this one.", nxt="rec")
+    todo = [k for k in REQUIRED[tab]
+            if button_state(k, vote_open, connected, done, result, revotes) != "done"]
+    if todo:
+        return out("todo", "Still to do on this tab:", todo=todo)
+    if tab == "rec":
+        return out("done", "The vote is finished: its record is sealed and verified, and it "
+                           "has been deleted from Qualtrics.")
+    nxt = ("revote" if tied else "rec") if tab == "result" else AFTER[tab]
+    return out("done", "Tab tasks complete.", nxt=nxt)
 
 
 def status(step, done, next_step):

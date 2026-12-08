@@ -332,7 +332,7 @@ class VoteRun:
         self.s.require("build")
         title = f"{self.s.meta['title']} — {', '.join(self.s.meta['candidates'])}"
         sid = self.q.create_ballot(title, self.s.meta["candidates"])
-        self.s.complete("build", survey_id=sid, survey_url=self.q.survey_url(sid))
+        self.s.complete("build", survey_id=sid)
         return sid
 
     def preflight(self):

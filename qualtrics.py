@@ -360,9 +360,6 @@ class Qualtrics:
         self.call("PUT", f"/survey-definitions/{sid}/options", opts)
         return self.call("GET", f"/survey-definitions/{sid}/options")
 
-    def survey_url(self, sid):
-        return f"{self.host}/survey-builder/{sid}/edit"
-
     # ------------------------------------------------------------- preflight
     def preflight(self, sid, expected_names=None):
         """Check the built survey against every requirement. Returns (passed, checks)."""

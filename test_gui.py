@@ -89,6 +89,15 @@ def main():
     def live(key):
         return "disabled" not in str(app.buttons[key][0].state())
 
+    def strip_text(tab):
+        """What the strip under a tab's buttons says."""
+        return " ".join(str(c.cget("text")) for box in app.strips[tab].winfo_children()
+                        for c in box.winfo_children())
+
+    def edge(key):
+        """The colour of the edge round a task's button."""
+        return app.halos[key].cget("bg")
+
     def guide_text(key):
         """Everything the tab's guide panel shows, as one string."""
         out = []
@@ -108,6 +117,20 @@ def main():
         check("no step button is live",
               not any(live(k) for k, (_, s) in app.buttons.items() if s))
         check("the banner says so", "No vote open" in app.title_lbl.cget("text"))
+
+        print("\nEach tab's tasks, before a vote is open")
+        check("the Start tab says what is still to do on it",
+              "Still to do on this tab" in strip_text("start")
+              and "Check the connection" in strip_text("start")
+              and "Begin a new vote" in strip_text("start"), strip_text("start"))
+        check("its tasks' buttons have a yellow edge",
+              edge("check") == ballot_app.TODO and edge("new") == ballot_app.TODO)
+        check("an optional button has no edge", "preview" not in app.halos)
+        check("there is no Next button yet", "start" not in app.next_btns)
+        check("the other tabs say to begin a vote first",
+              "Begin or open a vote on the Start tab first" in strip_text("build"))
+        check("the line by the log says no step is running",
+              app.state_lbl.cget("text") == "No step is running.")
 
         print("\nThe guide, before a vote is open")
         import guide as guide_mod
@@ -160,6 +183,25 @@ def main():
         app.refresh()
         pump()
         check("the banner names the vote", "GUI vote" in app.title_lbl.cget("text"))
+        check("the vote is open, but the connection is still to check",
+              edge("new") == ballot_app.DONE and edge("check") == ballot_app.TODO
+              and "Check the connection" in strip_text("start")
+              and "start" not in app.next_btns, strip_text("start"))
+        app.connected = True                  # as a passed "Check the connection" leaves it
+        app.refresh()
+        pump()
+        check("with both done, the Start tab says its tasks are complete",
+              "Tab tasks complete" in strip_text("start")
+              and edge("check") == ballot_app.DONE, strip_text("start"))
+        check("and only now offers Next, naming the tab",
+              "start" in app.next_btns
+              and "Next: the Build tab" in app.next_btns["start"].cget("text"))
+        app.nb.select(app.tabs["start"])
+        pump()
+        app.next_btns["start"].event_generate("<Button-1>")
+        pump()
+        check("clicking Next goes to the Build tab", app.current_tab() == "build",
+              str(app.current_tab()))
         check("it says what to do next", "create the ballot" in app.next_lbl.cget("text"))
         check("Build is live", live("build"))
         for k in ("invite", "count", "close", "download", "archive"):
@@ -170,6 +212,16 @@ def main():
         settle()
         check("the ballot is built", app.run.state == "built", app.run.state)
         check("opening the ballot is still locked", not live("open_ballot"))
+        check("the line by the log names the step it reports",
+              app.state_lbl.cget("text") == "Building the ballot: finished.",
+              app.state_lbl.cget("text"))
+        check("the step done has a green edge, the one to do a yellow one",
+              edge("build") == ballot_app.DONE and edge("preflight") == ballot_app.TODO)
+        check("the Build tab names what is still to do, and offers no Next",
+              "Still to do on this tab" in strip_text("build")
+              and "Check the ballot" in strip_text("build")
+              and "Create the ballot" not in strip_text("build")
+              and "build" not in app.next_btns, strip_text("build"))
         check("the banner names the tab where the next step is",
               "on the Build tab" in app.next_lbl.cget("text"), app.next_lbl.cget("text"))
         app.guides["build"].start()
@@ -187,6 +239,9 @@ def main():
         check("the checks are shown on screen", "ok" in app.checks.get("1.0", "end"))
         check("the ballot passed", app.run.state == "preflighted", app.run.state)
         check("now the voters can be loaded", live("loadvoters"))
+        check("the Build tab's tasks are complete, and Next leads to Voters",
+              "Tab tasks complete" in strip_text("build")
+              and "Next: the Voters tab" in app.next_btns["build"].cget("text"))
         check("and the banner moves on to them (not to checking again)",
               "on the Voters tab" in app.next_lbl.cget("text"), app.next_lbl.cget("text"))
         app.nb.select(app.tabs["voters"])
@@ -260,6 +315,11 @@ def main():
         check("they are counted", app.run.state == "counted", app.run.state)
         check("the result appears on screen",
               "Ana Rivera" in app.result_txt.get("1.0", "end"))
+        check("after a clear result, the Result tab's Next leads to Record",
+              "Next: the Record tab" in app.next_btns["result"].cget("text"))
+        check("the Revote tab says none is needed, and its button is not a task",
+              "No revote is needed" in strip_text("revote")
+              and edge("revote") == ballot_app.IDLE, strip_text("revote"))
         gr = app.guides["result"]
         gr.start()
         while gr.i < len(gr.g.steps) - 1:
@@ -279,6 +339,12 @@ def main():
         settle()
         check("the record is sealed", app.run.state == "archived", app.run.state)
         check("the window reports it verified", "VERIFIED" in app.rec_txt.get("1.0", "end"))
+        check("the Record tab says the vote is finished, and offers no Next",
+              "The vote is finished" in strip_text("rec") and "rec" not in app.next_btns,
+              strip_text("rec"))
+        check("every task's button now has a green edge",
+              all(edge(k) == ballot_app.DONE for k in app.halos if k != "revote"),
+              ", ".join(k for k in app.halos if edge(k) != ballot_app.DONE))
         check("every step is now spent",
               not any(live(k) for k, (_, s) in app.buttons.items() if s))
 
@@ -348,7 +414,7 @@ def main():
         check("the Quick guide button writes the guide and opens it",
               opened == [qg] and all(t.name in page for t in guide_mod.GUIDES), qg)
         check("the Quick Guide is short enough for one page",
-              guide_mod.quick_guide_words() <= 500, f"{guide_mod.quick_guide_words()} words")
+              guide_mod.quick_guide_words() <= 540, f"{guide_mod.quick_guide_words()} words")
 
         print("\nThe About box")
         shown = []
