@@ -171,6 +171,21 @@ def check_version() -> list[str]:
     return []
 
 
+def stamp_bundle_version(app: Path, version: str = V.__version__) -> dict:
+    """Write the program's version into the Mac bundle's Info.plist, where Finder's Get Info
+    and macOS read it. PyInstaller writes "0.0.0" unless told (3.0.0 to 3.0.2 shipped so).
+    Must run before signing: the signature covers Info.plist."""
+    import plistlib
+    plist = app / "Contents" / "Info.plist"
+    with open(plist, "rb") as fh:
+        info = plistlib.load(fh)
+    info["CFBundleShortVersionString"] = version
+    info["CFBundleVersion"] = version          # three numbers only, which is all macOS takes
+    with open(plist, "wb") as fh:
+        plistlib.dump(info, fh)
+    return info
+
+
 def check_shipped(folder: Path) -> list[str]:
     """Nothing private may be inside a program that is handed out."""
     problems = []
@@ -523,6 +538,8 @@ def main(argv=None) -> int:
         app = DIST / f"{NAME}.app"
         program = app / "Contents" / "MacOS" / NAME
         folder = app
+        stamp_bundle_version(app)                  # before signing, which covers Info.plist
+        print(f"Info.plist: version {V.__version__}")
     else:
         folder = DIST / SLUG
         program = folder / (f"{SLUG}.exe" if os.name == "nt" else SLUG)

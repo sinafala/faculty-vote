@@ -111,6 +111,26 @@ def main():
           minutes + 15 <= limit, f"{B.NOTARY_TRIES} × {B.NOTARY_WAIT} = {minutes} min; "
                                  f"job limit {limit} min")
 
+    print("\nThe Mac bundle carries the program's version")
+    import plistlib
+    import tempfile
+    import version as V
+    with tempfile.TemporaryDirectory() as tmp:
+        app = os.path.join(tmp, "Faculty Vote.app")
+        os.makedirs(os.path.join(app, "Contents"))
+        plist = os.path.join(app, "Contents", "Info.plist")
+        with open(plist, "wb") as fh:            # as PyInstaller leaves it
+            plistlib.dump({"CFBundleName": "Faculty Vote",
+                           "CFBundleShortVersionString": "0.0.0"}, fh)
+        B.stamp_bundle_version(B.Path(app))
+        with open(plist, "rb") as fh:
+            info = plistlib.load(fh)
+    check("Info.plist's version is version.py's, not PyInstaller's 0.0.0",
+          info.get("CFBundleShortVersionString") == V.__version__
+          and info.get("CFBundleVersion") == V.__version__,
+          f"{info.get('CFBundleShortVersionString')} / {info.get('CFBundleVersion')}")
+    check("the rest of Info.plist is kept", info.get("CFBundleName") == "Faculty Vote")
+
     print(f"\n{PASSED} passed, {FAILED} failed")
     return 1 if FAILED else 0
 

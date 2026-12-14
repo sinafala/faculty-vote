@@ -40,6 +40,9 @@
   or without names. A line with no address is reported by its line number. The typed list
   is saved as a file in the vote's folder, so it is checked, loaded and sealed like any
   other.
+- **The Mac program states its version to macOS.** 3.0.0 to 3.0.2 left PyInstaller's "0.0.0"
+  in Info.plist, so Finder's Get Info showed that (the About box was right). The build tool
+  now writes the version there before signing; `test_build.py` checks it.
 
 ## 3.0.2 — 7 December 2026
 
