@@ -75,8 +75,10 @@ GUIDES = (
     TabGuide("voters", "Voters", (
         Step("Prepare the voter list",
              "An Excel workbook (.xlsx) or a CSV file with one row for each faculty member "
-             "who may vote, and a column headed Email. Columns for first and last name are "
-             "used if they are there. Each voter once, and nobody else. Keep it in this "
+             "who may vote, and a column headed Email. Every address must be the voter's "
+             "OSU name.# address, such as rivera.1234@osu.edu. Columns for first and last "
+             "name are used if they are there. Each voter once, and nobody else. Keep it in "
+             "this "
              "vote's folder. An old .xls file must first be saved as .xlsx. For a short "
              "list, no file is needed: the addresses can be typed in.", before=True),
         Step("Choose the file, or type the addresses",
@@ -88,8 +90,9 @@ GUIDES = (
              "found and names any row it cannot use. The number should be how many may vote.",
              points_to="preview"),
         Step("Load the voters",
-             "Click Load them into Qualtrics. They go into a contact list kept for this vote "
-             "only.", step="load_voters", points_to="loadvoters"),
+             "Click Load them into Qualtrics. If any address is not an OSU name.# address, "
+             "the list opens for you to correct it first. They go into a contact list kept "
+             "for this vote only.", step="load_voters", points_to="loadvoters"),
     )),
     TabGuide("run", "Run", (
         Step("Tell the faculty",
@@ -102,6 +105,10 @@ GUIDES = (
         Step("Send the invitations",
              "Click Send the invitations and confirm. Each voter is emailed a link that "
              "works once. This cannot be undone.", step="invite", points_to="invite"),
+        Step("Check they were sent",
+             "A minute later, click Check they were sent. The ballot can be closed only once "
+             "Qualtrics reports every invitation sent, none failed or bounced.",
+             step="confirm_sent", points_to="checksent"),
         Step("Watch the count",
              "Click Refresh the count whenever you like. It shows how many have voted and "
              "whether the quorum is met.", points_to="progress"),
@@ -163,16 +170,16 @@ NEW_VOTE = (
 
 #: The Quick Guide's last section.
 GOOD_TO_KNOW = (
-    ("A step's button has a yellow edge until the step is done, then a green one. When a "
-     "tab's tasks are complete, a Next button leads to the next tab. A step taken out of "
-     "order is refused, and the refusal is recorded."),
+    ("Under each tab's buttons, a strip names what is still to do there. When the tab's "
+     "tasks are complete it turns green, and a Next button leads to the next tab. A step "
+     "taken out of order is refused, and the refusal is recorded."),
     ("Everything is written to the vote's folder as it happens. To carry on another day, or "
      "on another computer, use Open a vote already under way… on the Start tab."),
     ("If anything goes wrong, the box at the bottom of the window says what. The Copy button "
      "copies it, to send to whoever looks after the program."),
-    ("In the program, Guide me through this tab (on every tab) explains each step in turn. "
-     "With Start the guide on each tab ticked, at the bottom of the window, it opens by "
-     "itself."),
+    ("In the program, the guide at the top of each tab explains each step in turn, and "
+     "opens by itself. Hide the guide hides it on every tab; Show the guide, at the bottom "
+     "of the window, brings it back."),
 )
 
 BY_TAB = {g.tab: g for g in GUIDES}
@@ -184,14 +191,16 @@ TAB_OF_STEP = {s.step: g.tab for g in GUIDES for s in g.steps if s.step}
 #: The buttons a tab needs clicked before its tasks are complete, in order (keys of the
 #: window's buttons). Every other button on the tab is optional.
 REQUIRED = {"start": ("check", "new"), "build": ("build", "preflight"),
-            "voters": ("loadvoters",), "run": ("open_ballot", "invite", "close"),
+            "voters": ("loadvoters",), "run": ("open_ballot", "invite", "checksent", "close"),
             "result": ("download", "count"), "revote": ("revote",), "rec": ("archive",)}
 #: The session step each of those buttons completes.
 STEP_OF_BUTTON = {"build": "build", "preflight": "preflight", "loadvoters": "load_voters",
-                  "open_ballot": "open", "invite": "invite", "close": "close",
+                  "open_ballot": "open", "invite": "invite", "checksent": "confirm_sent",
+                  "close": "close",
                   "download": "download", "count": "count", "archive": "archive"}
 #: How a task is named in "Still to do", where the button's own words would not do.
-TASK_NAME = {"new": "Begin a new vote, or open one already under way"}
+TASK_NAME = {"new": "Begin a new vote, or open one already under way",
+             "checksent": "Check the invitations were sent"}
 AFTER = {"start": "build", "build": "voters", "voters": "run", "run": "result"}
 
 
@@ -206,6 +215,8 @@ def button_state(key, vote_open, connected, done, result=None, revotes=()):
         if not (result and result.get("tied")):
             return "idle"                             # nothing is tied: no revote to start
         return "done" if revotes else "todo"
+    if key == "checksent" and "close" in done:
+        return "done"                     # closed (a vote from before the check, or a dry run)
     if key in STEP_OF_BUTTON:
         return "done" if STEP_OF_BUTTON[key] in done else "todo"
     return "idle"

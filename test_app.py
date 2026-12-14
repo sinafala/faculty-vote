@@ -9,6 +9,7 @@ half way through.
 
     python3 test_app.py
 """
+import json
 import os
 import shutil
 import sys
@@ -75,7 +76,7 @@ def unnamed_encodings():
 
 def voters_csv(path, rows=None, header="email,firstName,lastName"):
     rows = rows if rows is not None else [
-        f"voter{i}@osu.edu,Voter,Number{i}" for i in range(1, 26)]
+        f"voter.{1000 + i}@osu.edu,Voter,Number{i}" for i in range(1, 26)]
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(header + "\n" + "\n".join(rows) + "\n")
     return path
@@ -126,6 +127,7 @@ def run_vote(tmp, export, title, mode="good", operator=ADMIN, eligible=25):
     r.load_voters(voters_csv(os.path.join(tmp, "voters.csv")))
     r.open_ballot()
     r.invite(confirmed_by="yes")
+    r.check_sent()
     r.progress()
     r.close_ballot()
     r.download()
@@ -192,7 +194,7 @@ def main():
         named = [row[:8] + (["RecipientEmail", "IPAddress"] if i == 0 else
                             ["Recipient Email", "IP Address"] if i == 1 else
                             ['{"ImportId":"recipientEmail"}', '{"ImportId":"ipAddress"}'] if i == 2
-                            else [f"voter{i}@osu.edu", f"10.0.0.{i}"]) + row[8:]
+                            else [f"voter.{1000 + i}@osu.edu", f"10.0.0.{i}"]) + row[8:]
                  for i, row in enumerate(table)]
         leaky = os.path.join(tmp, "export_with_identifiers.csv")
         with open(leaky, "w", encoding="utf-8", newline="") as fh:
@@ -321,6 +323,61 @@ def main():
         check("next step is now the preflight check", r3.next_step()[0] == "preflight")
         httpd3.shutdown()
 
+        # -------------------------------------------- every invitation sent
+        print("\nEvery invitation must be sent before the ballot can close")
+        from votecontrol import sent_verdict
+        export1 = os.path.join(HERE, "practice", "export_1_clear_winner.csv")
+
+        def invited_vote(mode, name):
+            url_, httpd_ = fake_qualtrics.serve(0, mode, export1)
+            r_ = VoteRun.start(os.path.join(tmp, "records"), name, NAMES, 25, ADMIN,
+                               "CID", "SECRET", "pdx1", url_)
+            r_.build()
+            r_.preflight()
+            r_.load_voters(voters_csv(os.path.join(tmp, f"{name}.csv")))
+            r_.open_ballot()
+            r_.invite(confirmed_by="yes")
+            return r_, httpd_
+
+        r6, httpd6 = invited_vote("mailslow", "Mail slow")
+        check("after sending, the next step is to check they were sent",
+              r6.next_step()[0] == "confirm_sent", r6.next_step()[0])
+        try:
+            r6.close_ballot()
+            check("the ballot cannot be closed before the check", False, "it was allowed")
+        except StepError as e:
+            check("the ballot cannot be closed before the check",
+                  "check that every invitation was sent" in str(e), str(e)[:60] + "…")
+        passed, text, t = r6.check_sent()
+        check("while Qualtrics is still sending, the check does not pass",
+              not passed and "check again in a minute" in text, text[:60])
+        check("and the ballot still cannot be closed", not r6.can("close")[0])
+        passed, text, t = r6.check_sent()
+        check("once every invitation is sent, it passes",
+              passed and t["sent"] == r6.s.meta["invited"] == 25, text)
+        check("both looks are in the record, with their totals",
+              [e["data"].get("sent") for e in r6.s.log.entries()
+               if e.get("kind") == "invitations"] == [0, 25])
+        check("now the ballot can be closed", r6.can("close")[0])
+        check("only the mailing's totals were asked for, never who was sent what",
+              not any("/history" in json.dumps(e) for e in r6.s.log.entries()))
+        r6.invite(confirmed_by="yes")
+        check("a second mailing has to be checked afresh", not r6.can("close")[0])
+        httpd6.shutdown()
+
+        r7, httpd7 = invited_vote("bounce", "Bounced")
+        passed, text, t = r7.check_sent()
+        check("a bounced invitation stops the vote",
+              not passed and "1 bounced" in text and "cannot go on" in text, text[:70])
+        check("and the ballot cannot be closed", not r7.can("close")[0])
+        httpd7.shutdown()
+        check("a failure, a block or a skip each stops it too",
+              all(not sent_verdict({"sent": 25, k: 1}, 25)[0]
+                  for k in ("failed", "blocked", "skipped")))
+        check("an invitation marked as junk by its recipient does not, but is reported",
+              sent_verdict({"sent": 25, "complaints": 1}, 25)[0]
+              and "junk" in sent_verdict({"sent": 25, "complaints": 1}, 25)[1])
+
         # ------------------------------------------------- Qualtrics refuses
         print("\nWhen Qualtrics refuses half way through")
         url4, httpd4 = fake_qualtrics.serve(0, "noprivs",
@@ -349,15 +406,15 @@ def main():
         check("a plain list reads", len(people) == 25 and not probs, f"{len(people)}")
 
         p = voters_csv(os.path.join(tmp, "odd.csv"),
-                       ["Rivera,Ana,ana@osu.edu", "Osei,Ben,ben@osu.edu"],
+                       ["Rivera,Ana,rivera.1234@osu.edu", "Osei,Ben,osei.2741@osu.edu"],
                        "Last Name,First Name,E-Mail Address")
         people, probs = read_voters(p)
         check("unusual column headings still read", len(people) == 2, f"{len(people)}")
         check("names are picked up", people[0]["firstName"] == "Ana", people[0]["firstName"])
 
         p = voters_csv(os.path.join(tmp, "bad.csv"),
-                       ["good@osu.edu,A,B", ",No,Email", "not-an-email,C,D",
-                        "good@osu.edu,A,B", "second@osu.edu,E,F"])
+                       ["good.1@osu.edu,A,B", ",No,Email", "not-an-email,C,D",
+                        "good.1@osu.edu,A,B", "second.2@osu.edu,E,F"])
         people, probs = read_voters(p)
         check("good rows are kept", len(people) == 2, f"{len(people)}")
         check("every bad row is reported", len(probs) == 3, f"{len(probs)}")
@@ -371,14 +428,14 @@ def main():
               probs[0][:48])
 
         print("\nReading an Excel workbook, and CSV as Excel saves it")
-        sheet = [["Last Name", "First Name", "E-mail"], ["Rivera", "Ana", "ana@osu.edu"], [],
-                 ["Wu", "Chen", "not-an-email"], ["Osei", "Ben", "ben@osu.edu"]]
+        sheet = [["Last Name", "First Name", "E-mail"], ["Rivera", "Ana", "rivera.1234@osu.edu"], [],
+                 ["Wu", "Chen", "not-an-email"], ["Osei", "Ben", "osei.2741@osu.edu"]]
         for shared, how in ((True, "shared strings, as Excel writes"),
                             (False, "inline strings, as other programs write")):
             x = xlsx_file(os.path.join(tmp, f"list-{shared}.xlsx"), sheet, shared=shared)
             people, probs = read_voters(x)
             check(f"a workbook reads ({how})",
-                  [p_["email"] for p_ in people] == ["ana@osu.edu", "ben@osu.edu"]
+                  [p_["email"] for p_ in people] == ["rivera.1234@osu.edu", "osei.2741@osu.edu"]
                   and people[0]["firstName"] == "Ana", f"{people[:1]}")
             check(f"its bad row is named by its row in the sheet ({how})",
                   len(probs) == 1 and probs[0].startswith("Row 4:"), "; ".join(probs))
@@ -389,7 +446,7 @@ def main():
 
         p = os.path.join(tmp, "windows-excel.csv")
         with open(p, "w", encoding="cp1252", newline="") as fh:
-            fh.write("Email,First,Last\r\njnunez@osu.edu,José,Núñez\r\n")
+            fh.write("Email,First,Last\r\nnunez.318@osu.edu,José,Núñez\r\n")
         people, probs = read_voters(p)
         check("a CSV saved by Excel on Windows (cp1252) reads, accents and all",
               people and people[0]["firstName"] == "José" and people[0]["lastName"] == "Núñez",
@@ -422,25 +479,25 @@ def main():
         httpd6.shutdown()
 
         print("\nTyping the addresses in, instead of a file")
-        typed = ("ana@osu.edu\n"
-                 "Ben Osei <ben.osei@osu.edu>\n"
+        typed = ("rivera.1234@osu.edu\n"
+                 "Ben Osei <osei.2741@osu.edu>\n"
                  'Wu, Chen <wu.1@osu.edu>; "Müller, Zoë" <muller.7@osu.edu>\n'
-                 "Dana Whitfield <dana@osu.edu>, José Núñez <nunez.3@osu.edu>, plain@osu.edu\n"
+                 "Dana Whitfield <whitfield.88@osu.edu>, José Núñez <nunez.3@osu.edu>, plain.4@osu.edu\n"
                  "\n"
                  "see you Tuesday\n"
-                 "ANA@osu.edu\n"
+                 "RIVERA.1234@osu.edu\n"
                  "o'brien.5@osu.edu   Pat O'Brien\n")
         people, probs = votecontrol.voters_from_text(typed)
         check("one address per line reads", people[0] == {
-            "email": "ana@osu.edu", "firstName": "", "lastName": ""}, f"{people[:1]}")
+            "email": "rivera.1234@osu.edu", "firstName": "", "lastName": ""}, f"{people[:1]}")
         check("a name with its address reads, as an email program writes it",
               people[1]["firstName"] == "Ben" and people[1]["lastName"] == "Osei")
         check("'Last, First', semicolons and quotes read, accents and all",
               (people[2]["firstName"], people[2]["lastName"]) == ("Chen", "Wu")
               and (people[3]["firstName"], people[3]["lastName"]) == ("Zoë", "Müller"))
         check("several on a line, separated by commas, read",
-              [p_["email"] for p_ in people[4:7]] == ["dana@osu.edu", "nunez.3@osu.edu",
-                                                      "plain@osu.edu"]
+              [p_["email"] for p_ in people[4:7]] == ["whitfield.88@osu.edu", "nunez.3@osu.edu",
+                                                      "plain.4@osu.edu"]
               and people[5]["lastName"] == "Núñez")
         check("a name after the address, and an apostrophe, read",
               people[7] == {"email": "o'brien.5@osu.edu", "firstName": "Pat",
@@ -474,6 +531,58 @@ def main():
         httpd7.shutdown()
 
         # -------------------------------------- one folder holds the whole vote
+        print("\nEvery voter's address must be an OSU name.# address")
+        good = ["rivera.1234@osu.edu", "smith-jones.1@osu.edu", "o'brien.5@osu.edu",
+                "Wu.12@OSU.EDU", "brutus.1@osu.edu", "nguyen.10234@osu.edu"]
+        check("name.# addresses pass: any length of number, hyphens, capitals",
+              all(votecontrol.osu_problem(a_) is None for a_ in good),
+              ", ".join(a_ for a_ in good if votecontrol.osu_problem(a_)))
+        refused = {"ana@gmail.com": "not an OSU address",
+                   "rivera.1234@buckeyemail.osu.edu": "mailbox address",
+                   "ana.rivera@osu.edu": "not a name.# address",
+                   "rivera@osu.edu": "not a name.# address",
+                   "rivera.12a@osu.edu": "not a name.# address",
+                   "rivera.1234@osu.edu.example.com": "not an OSU address",
+                   "rivera.1234@sociology.osu.edu": "not an OSU address"}
+        check("anything else is refused, saying why",
+              all(why in (votecontrol.osu_problem(a_) or "") for a_, why in refused.items()),
+              "; ".join(f"{a_}: {votecontrol.osu_problem(a_)}" for a_ in refused))
+        url8, httpd8 = fake_qualtrics.serve(
+            0, "good", os.path.join(HERE, "practice", "export_1_clear_winner.csv"))
+        r8 = VoteRun.start(os.path.join(tmp, "records"), "OSU only", NAMES, 3, ADMIN,
+                           "CID", "SECRET", "pdx1", url8)
+        r8.build()
+        r8.preflight()
+        mixed = voters_csv(os.path.join(tmp, "mixed.csv"),
+                           ["rivera.1234@osu.edu,Ana,Rivera", "ben.osei@gmail.com,Ben,Osei",
+                            "chen.wu@osu.edu,Chen,Wu"])
+        try:
+            r8.load_voters(mixed)
+            check("a list with any other address is refused, whole", False, "it loaded")
+        except StepError as e:
+            check("a list with any other address is refused, whole, naming each one",
+                  "ben.osei@gmail.com" in str(e) and "chen.wu@osu.edu" in str(e)
+                  and "rivera.1234@osu.edu is" not in str(e), str(e)[:60] + "…")
+        check("nothing was loaded, and the refusal is in the record",
+              r8.state == "preflighted" and not fake_qualtrics.STATE["lists"]
+              and any("not OSU name.# addresses" in e_["summary"]
+                      for e_ in r8.s.log.entries()), r8.state)
+        people, _ = read_voters(mixed)
+        lines = votecontrol.as_lines(people)
+        check("the list is offered for correcting as lines the address box reads back",
+              votecontrol.voters_from_text(lines)[0] == people, lines.splitlines()[1])
+        fixed, _ = votecontrol.voters_from_text(
+            lines.replace("ben.osei@gmail.com", "osei.2741@osu.edu")
+                 .replace("chen.wu@osu.edu", "wu.77@osu.edu"))
+        corrected = r8.save_corrected_voters(fixed, mixed)
+        check("the corrected list is kept in the vote's folder, beside the list as supplied",
+              os.path.dirname(corrected) == r8.folder
+              and os.path.exists(r8.s.path("voter list as supplied.csv")))
+        added, _ = r8.load_voters(corrected)
+        check("once corrected, it loads", added == 3 and r8.state == "voters_loaded",
+              f"{added}, {r8.state}")
+        httpd8.shutdown()
+
         print("\nThe operator nominates one folder, and everything lives in it")
         url5, httpd5 = fake_qualtrics.serve(
             0, "good", os.path.join(HERE, "practice", "export_1_clear_winner.csv"))
@@ -499,6 +608,7 @@ def main():
               os.path.exists(r5.s.path("voters.csv")))
         r5.open_ballot()
         r5.invite(confirmed_by="yes")
+        r5.check_sent()
         r5.close_ballot()
         r5.download()
         r5.count()
@@ -522,8 +632,8 @@ def main():
         # ------------------------------------------------------- each tab's tasks
         print("\nEach tab's tasks: what is still to do, and where Next leads")
         import guide
-        all_steps = {"create", "build", "preflight", "load_voters", "open", "invite", "close",
-                     "download", "count"}
+        all_steps = {"create", "build", "preflight", "load_voters", "open", "invite",
+                     "confirm_sent", "close", "download", "count"}
         st = guide.tab_status("start", False, False, set())
         check("with nothing done, the Start tab lists both its tasks",
               st["state"] == "todo" and st["todo"] == ["check", "new"] and st["next"] is None)
@@ -541,10 +651,13 @@ def main():
         check("then Next leads to Voters",
               guide.tab_status("build", True, True, {"create", "build", "preflight"})["next"]
               == "voters")
-        check("Run needs the ballot opened, the invitations sent and the ballot closed",
+        check("Run needs the ballot opened, the invitations sent and checked, and the "
+              "ballot closed",
               guide.tab_status("run", True, True, {"create", "build", "preflight",
                                                    "load_voters", "open"})["todo"]
-              == ["invite", "close"])
+              == ["invite", "checksent", "close"])
+        check("a vote closed before the check existed does not ask for it",
+              guide.button_state("checksent", True, True, {"invite", "close"}) == "done")
         check("after a clear result, Next skips the Revote tab",
               guide.tab_status("result", True, True, all_steps, {"tied": []})["next"] == "rec")
         tie = {"tied": [["Ana", "Ben"]]}

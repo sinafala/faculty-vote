@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     import tkinter as tk
     import tkinter.messagebox as mb
+    from tkinter import ttk
 except ImportError:
     print("tkinter is not installed for this Python, so the window cannot be tested here.")
     raise SystemExit(0)
@@ -94,9 +95,11 @@ def main():
         return " ".join(str(c.cget("text")) for box in app.strips[tab].winfo_children()
                         for c in box.winfo_children())
 
-    def edge(key):
-        """The colour of the edge round a task's button."""
-        return app.halos[key].cget("bg")
+    def strip_state(tab):
+        """Whether a tab's strip is gold (todo), green (done) or grey (idle), by its edge."""
+        box = app.strips[tab].winfo_children()[-1]
+        return next(k for k, (_, e) in ballot_app.STRIP.items()
+                    if box.cget("highlightbackground") == e)
 
     def guide_text(key):
         """Everything the tab's guide panel shows, as one string."""
@@ -123,14 +126,90 @@ def main():
               "Still to do on this tab" in strip_text("start")
               and "Check the connection" in strip_text("start")
               and "Begin a new vote" in strip_text("start"), strip_text("start"))
-        check("its tasks' buttons have a yellow edge",
-              edge("check") == ballot_app.TODO and edge("new") == ballot_app.TODO)
-        check("an optional button has no edge", "preview" not in app.halos)
+        check("its strip is gold while tasks remain", strip_state("start") == "todo")
+        check("the task buttons are plain buttons, with no coloured edge round them",
+              all(isinstance(b.master, ttk.Frame) for b, _ in app.buttons.values()),
+              ", ".join(k for k, (b, _) in app.buttons.items()
+                        if not isinstance(b.master, ttk.Frame)))
         check("there is no Next button yet", "start" not in app.next_btns)
         check("the other tabs say to begin a vote first",
               "Begin or open a vote on the Start tab first" in strip_text("build"))
         check("the line by the log says no step is running",
               app.state_lbl.cget("text") == "No step is running.")
+
+        print("\nText sizes, in proportion to the system's ordinary text")
+        from tkinter import font as tkfont
+        body = abs(tkfont.nametofont("TkDefaultFont").actual("size"))
+        logbox = app.log_box
+        log_title = tkfont.Font(font=app.log_title.cget("font"))
+        check("the log's title is 'What is/has happened', as large as the tabs' headings",
+              app.log_title.cget("text") == "What is/has happened"
+              and log_title.actual("size") == body + 2
+              and log_title.actual("weight") == "bold",
+              f"{app.log_title.cget('text')}: {log_title.actual()}")
+        pump()
+        check("it sits above the log's box, flush with its left edge, a little above it",
+              app.log_title.winfo_rootx() == logbox.winfo_rootx()
+              and 0 < logbox.winfo_rooty() - (app.log_title.winfo_rooty()
+                                             + app.log_title.winfo_height()) <= 6)
+        strip_lbl = app.strips["start"].winfo_children()[-1].winfo_children()[0]
+        size = tkfont.Font(font=strip_lbl.cget("font")).actual("size")
+        check("the strips' words are the ordinary size", size == body, f"{size} vs {body}")
+
+        print("\nLight and dark mode, and the log's frame")
+
+        def every(w):
+            for c in w.winfo_children():
+                yield c
+                yield from every(c)
+        coloured = [str(w) for w in every(root)
+                    if isinstance(w, ttk.Label) and str(w.cget("foreground"))]
+        check("no text on the window's own background has a colour set by hand "
+              "(it would vanish in dark mode)", not coloured, ", ".join(coloured[:4]))
+        g0 = app.guides["start"]
+        g0.start()
+        pump()
+        def on_colour(w):
+            while w is not g0.frame:
+                if not isinstance(w, ttk.Widget):
+                    return True
+                w = w.master
+            return False
+        buttons = [w for w in every(g0.frame) if isinstance(w, ttk.Button)]
+        check("the guide's words are on light green, in dark ink",
+              any(isinstance(w, tk.Frame) and w.cget("bg") == ballot_app.GuidePanel.BG
+                  for w in every(g0.frame)))
+        check("its buttons sit on the window's own background, not on the green "
+              "(where dark mode draws dark bands round them)",
+              buttons and not any(on_colour(w) for w in buttons),
+              ", ".join(str(w.cget("text")) for w in buttons if on_colour(w)))
+        left, right = ballot_app.notebook_inset(root)
+        check("the log's frame lines up with the tabs' panel",
+              logbox.winfo_rootx() == app.nb.winfo_rootx() + left
+              and logbox.winfo_width() == app.nb.winfo_width() - left - right,
+              f"log {logbox.winfo_rootx()}+{logbox.winfo_width()}, "
+              f"notebook {app.nb.winfo_rootx()}+{app.nb.winfo_width()}, inset {left},{right}")
+        check("the log's read-out has no border or focus ring inside its frame",
+              int(app.log.cget("highlightthickness")) == 0
+              and int(app.log.cget("borderwidth")) == 0)
+        check("and no scroll bar beside it", app.log.winfo_width() == app.log.master.winfo_width(),
+              f"{app.log.winfo_width()} of {app.log.master.winfo_width()}")
+        gap = (app.log.winfo_rootx() - logbox.winfo_rootx(),
+               logbox.winfo_rootx() + logbox.winfo_width()
+               - app.log.winfo_rootx() - app.log.winfo_width(),
+               logbox.winfo_rooty() + logbox.winfo_height()
+               - app.log.winfo_rooty() - app.log.winfo_height())
+        check("it has a little room all round inside its box", all(4 <= g <= 12 for g in gap),
+              f"left, right, bottom: {gap}")
+        log_size = tkfont.Font(font=app.log.cget("font")).actual("size")
+        check("its text is a point smaller than the ordinary text",
+              log_size == max(body - 1, 9), f"{log_size} vs {body}")
+        check("every read-out (checks, result, record) has the log's font",
+              all(w.cget("font") == app.log.cget("font")
+                  for w in (app.checks, app.result_txt, app.rec_txt)))
+        check("no name is filled in for whoever runs the vote", app.operator.get() == "")
+        g0.start()                            # as it was: open at its first step
+        pump()
 
         print("\nThe guide, before a vote is open")
         import guide as guide_mod
@@ -160,10 +239,12 @@ def main():
         check("beginning the vote is marked as the thing to do now",
               "Begin the vote   ← do this now" in guide_text("start"))
         check("the last step finishes", "Finish" in guide_text("start"))
-        g.leave()
+        check("it offers to hide the guide", "Hide the guide" in guide_text("start"))
+        g.next()
         pump()
-        check("Leave closes it, leaving the button to start it again",
-              not g.running and "Guide me through this tab" in guide_text("start"))
+        check("Finish closes it, leaving the buttons to start it again or hide it",
+              not g.running and "Guide me through this tab" in guide_text("start")
+              and "Hide the guide" in guide_text("start"))
         check("every step points at a box or button that exists",
               all(app.widget_for(s.points_to) is not None
                   for t in guide_mod.GUIDES for s in t.steps if s.points_to),
@@ -184,21 +265,22 @@ def main():
         pump()
         check("the banner names the vote", "GUI vote" in app.title_lbl.cget("text"))
         check("the vote is open, but the connection is still to check",
-              edge("new") == ballot_app.DONE and edge("check") == ballot_app.TODO
+              strip_state("start") == "todo"
               and "Check the connection" in strip_text("start")
+              and "Begin a new vote" not in strip_text("start")
               and "start" not in app.next_btns, strip_text("start"))
         app.connected = True                  # as a passed "Check the connection" leaves it
         app.refresh()
         pump()
         check("with both done, the Start tab says its tasks are complete",
               "Tab tasks complete" in strip_text("start")
-              and edge("check") == ballot_app.DONE, strip_text("start"))
+              and strip_state("start") == "done", strip_text("start"))
         check("and only now offers Next, naming the tab",
               "start" in app.next_btns
               and "Next: the Build tab" in app.next_btns["start"].cget("text"))
         app.nb.select(app.tabs["start"])
         pump()
-        app.next_btns["start"].event_generate("<Button-1>")
+        app.next_btns["start"].invoke()
         pump()
         check("clicking Next goes to the Build tab", app.current_tab() == "build",
               str(app.current_tab()))
@@ -215,8 +297,6 @@ def main():
         check("the line by the log names the step it reports",
               app.state_lbl.cget("text") == "Building the ballot: finished.",
               app.state_lbl.cget("text"))
-        check("the step done has a green edge, the one to do a yellow one",
-              edge("build") == ballot_app.DONE and edge("preflight") == ballot_app.TODO)
         check("the Build tab names what is still to do, and offers no Next",
               "Still to do on this tab" in strip_text("build")
               and "Check the ballot" in strip_text("build")
@@ -257,11 +337,11 @@ def main():
         pump()
         td.ok()
         check("an empty box is not accepted", td.result is None)
-        td.text.insert("1.0", "Ana Rivera <ana@osu.edu>\nnot an address\nben@osu.edu\n")
+        td.text.insert("1.0", "Ana Rivera <rivera.1234@osu.edu>\nnot an address\nosei.2741@osu.edu\n")
         td.ok()                               # the question about the bad line is answered yes
         check("typed addresses are read, the bad line set aside",
               td.result is not None and [p_["email"] for p_ in td.result[0]]
-              == ["ana@osu.edu", "ben@osu.edu"], f"{td.result}")
+              == ["rivera.1234@osu.edu", "osei.2741@osu.edu"], f"{td.result}")
         typed_path = app.use_typed_voters(td.result[0])
         pump()
         check("they become the voter list, as a file in the vote's folder",
@@ -271,16 +351,35 @@ def main():
         pump()
         check("and 'Look at the file first' describes them",
               "2 voter(s) found in typed voter list.csv" in app.log.get("1.0", "end"))
+        warned = []
+        mb.showwarning = lambda t, m=None, **k: warned.append(str(m))
+        td3 = ballot_app.TypeVotersDialog(root, "")
+        td3.text.insert("1.0", "rivera.1234@osu.edu\nben.osei@gmail.com\n")
+        td3.ok()
+        check("a typed address that is not an OSU name.# address must be corrected first",
+              td3.result is None and warned and "ben.osei@gmail.com" in warned[0]
+              and "name.#" in warned[0], warned[0][:60] if warned else "no warning")
+        td3.top.destroy()
+        td4 = ballot_app.TypeVotersDialog(root, "Ben Osei <ben.osei@gmail.com>",
+                                          problems=["ben.osei@gmail.com is not an OSU address"])
+        pump()
+        shown = " ".join(str(c.cget("text")) for c in td4.top.winfo_children()[0].winfo_children()
+                         if isinstance(c, ttk.Label))
+        check("when correcting a list, the box names what is wrong above the list",
+              "1 address(es) need correcting" in shown and "is not an OSU address" in shown
+              and td4.top.title() == "Correct the voters' addresses", shown[:60])
+        td4.top.destroy()
+        mb.showwarning = lambda t, m=None, **k: None
         td2 = ballot_app.TypeVotersDialog(root, td.result[1])
         pump()
         check("opening the box again shows what was typed, to correct it",
-              "ana@osu.edu" in td2.text.get("1.0", "end"))
+              "rivera.1234@osu.edu" in td2.text.get("1.0", "end"))
         td2.top.destroy()
 
         v = os.path.join(tmp, "voters.csv")
         with open(v, "w", encoding="utf-8") as fh:
             fh.write("email,firstName,lastName\n"
-                     + "\n".join(f"voter{i}@osu.edu,Voter,N{i}" for i in range(25)) + "\n")
+                     + "\n".join(f"voter.{1000 + i}@osu.edu,Voter,N{i}" for i in range(25)) + "\n")
         app.voters_path.set(v)
         app.do_preview()
         pump()
@@ -296,6 +395,12 @@ def main():
         app.do_invite()
         settle()
         check("the invitations go out", app.run.state == "invited", app.run.state)
+        check("closing waits until they are checked as sent", not live("close"))
+        check("the Run tab names that check as still to do",
+              "Check the invitations were sent" in strip_text("run"), strip_text("run"))
+        app.do_check_sent()
+        settle()
+        check("once every one is reported sent, the ballot can be closed", live("close"))
         app.do_progress()
         settle()
         check("the count is displayed", "have voted" in app.count_lbl.cget("text"),
@@ -317,9 +422,9 @@ def main():
               "Ana Rivera" in app.result_txt.get("1.0", "end"))
         check("after a clear result, the Result tab's Next leads to Record",
               "Next: the Record tab" in app.next_btns["result"].cget("text"))
-        check("the Revote tab says none is needed, and its button is not a task",
+        check("the Revote tab says none is needed, in a green strip",
               "No revote is needed" in strip_text("revote")
-              and edge("revote") == ballot_app.IDLE, strip_text("revote"))
+              and strip_state("revote") == "done", strip_text("revote"))
         gr = app.guides["result"]
         gr.start()
         while gr.i < len(gr.g.steps) - 1:
@@ -342,9 +447,9 @@ def main():
         check("the Record tab says the vote is finished, and offers no Next",
               "The vote is finished" in strip_text("rec") and "rec" not in app.next_btns,
               strip_text("rec"))
-        check("every task's button now has a green edge",
-              all(edge(k) == ballot_app.DONE for k in app.halos if k != "revote"),
-              ", ".join(k for k in app.halos if edge(k) != ballot_app.DONE))
+        check("every tab's strip is now green, or grey where it has no task",
+              all(strip_state(t) in ("done", "idle") for t in app.strips),
+              ", ".join(t for t in app.strips if strip_state(t) == "todo"))
         check("every step is now spent",
               not any(live(k) for k, (_, s) in app.buttons.items() if s))
 
@@ -389,23 +494,30 @@ def main():
             except Exception:
                 pass
 
-        print("\nTurning the guide off, and the Quick Guide")
-        app.guide_each.set(False)
-        app.guide_switched()
-        check("turning it off is remembered", config.get("guide") == "off",
-              str(config.get("guide")))
-        app.guides["run"].leave()
+        print("\nHiding the guide, and the Quick Guide")
         app.nb.select(app.tabs["run"])
         pump()
-        check("with it off, arriving at a tab does not start its guide",
-              not app.guides["run"].running)
-        check("the button to start it is still there",
-              "Guide me through this tab" in guide_text("run"))
+        app.guides["run"].start()
+        pump()
+        app.guides["run"].hide_btn.invoke()
+        pump()
+        check("Hide the guide hides it on every tab",
+              not any(g.shown or g.running for g in app.guides.values()))
+        check("and is remembered, with Show the guide unticked",
+              config.get("guide") == "off" and not app.guide_each.get(),
+              str(config.get("guide")))
+        app.nb.select(app.tabs["voters"])
+        pump()
+        check("with it hidden, arriving at a tab does not bring it back",
+              not app.guides["voters"].shown and not app.guides["voters"].running)
         app.guide_each.set(True)
         app.guide_switched()
         pump()
-        check("turning it on starts the guide of the tab in view",
-              app.guides["run"].running and config.get("guide") == "on")
+        check("Show the guide puts it back at the top of every tab",
+              all(g.shown and g.frame.master.pack_slaves()[0] is g.frame
+                  for g in app.guides.values()))
+        check("and starts the guide of the tab in view",
+              app.guides["voters"].running and config.get("guide") == "on")
         opened = []
         app._open = opened.append
         qg = app.show_quick_guide()

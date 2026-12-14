@@ -21,7 +21,7 @@ Personal API token instead, if you ever have one:
     python3 api_check.py
 
 Options
-    --email you@osu.edu   also test contact lists and (with --send) a real invitation
+    --email name.1234@osu.edu   also test contact lists and (with --send) a real invitation
     --send                actually send one invitation email to --email
     --share-with ID       try to share the test survey with that user (UR_... or an
                           email); checks whether you can see what the service account makes
@@ -501,7 +501,7 @@ def main():
         elif mlid:
             print("       (skipped actually sending; add --send to test delivery)")
     else:
-        print("\n9. Contact lists and invitations — skipped (pass --email you@osu.edu to test)")
+        print("\n9. Contact lists and invitations — skipped (pass --email name.1234@osu.edu to test)")
 
     # 9b ----------------------------------------------- who can see what it made
     print("\n9b. Who owns what the service account creates")

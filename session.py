@@ -26,7 +26,6 @@ import re
 import shutil
 
 import audit
-import config
 
 SCHEMA = 1
 
@@ -44,6 +43,10 @@ STEPS = {
                     "open the ballot for responses"),
     "invite":      (("open", "invited"),               "invited",
                     "email the ballot to the eligible faculty"),
+    # Taken only when Qualtrics reports every invitation sent and none failed, bounced,
+    # blocked or skipped; the ballot cannot be closed before then (see can()).
+    "confirm_sent": (("invited",),                     "invited",
+                     "check that every invitation was sent"),
     "close":       (("open", "invited"),               "closed",
                     "close the ballot to new responses"),
     "download":    (("closed", "downloaded"),          "downloaded",
@@ -56,8 +59,8 @@ STEPS = {
                     "seal the record"),
 }
 
-ORDER = ["create", "build", "preflight", "load_voters", "open", "invite", "close",
-         "download", "count", "archive"]
+ORDER = ["create", "build", "preflight", "load_voters", "open", "invite", "confirm_sent",
+         "close", "download", "count", "archive"]
 
 
 class StepError(Exception):
@@ -76,8 +79,7 @@ def clean_operator(name):
         raise StepError(
             "The name of the person running this vote is required. Qualtrics records every "
             "action as the service account, so the audit record can only say who actually ran "
-            "the ballot if that name is entered here. This is normally the department's "
-            "administrative assistant.")
+            "the ballot if that name is entered here.")
     return name
 
 
@@ -156,12 +158,6 @@ class Session:
         s.folder = os.path.abspath(folder)
         s.meta = meta
         s.log = audit.AuditLog(s.path("audit.jsonl"), operator_name=meta["operator_name"])
-        # Remember the confirmed name so the next session pre-fills it. A convenience only:
-        # it is offered as a default and confirmed again, never assumed.
-        try:
-            config.remember_operator(operator_name)
-        except Exception:
-            pass
         s.log.append("session", f"session created: {title}",
                      session_id=sid, candidates=candidates, eligible=eligible,
                      quorum=meta["quorum"], datacenter=datacenter, parent=parent,
@@ -266,6 +262,12 @@ class Session:
                                "sent to any voter before that check passes.")
             return False, (f"'{step}' can only be taken from: {', '.join(need)}. "
                            f"This session is at: {done}.")
+        if step == "close" and self.state == "invited" \
+                and not self.meta.get("invitations_sent"):
+            return False, ("The ballot cannot be closed yet. First check that every invitation "
+                           "was sent (Check they were sent, on the Run tab): the vote goes on "
+                           "only once Qualtrics reports every voter's invitation sent, and "
+                           "none failed or bounced.")
         if step in ("load_voters", "open") and not self.meta.get("preflight_passed"):
             return False, ("The preflight check has not passed. Run it and fix anything it "
                            "reports first.")

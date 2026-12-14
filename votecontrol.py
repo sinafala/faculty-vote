@@ -207,6 +207,48 @@ def read_voters(path):
 
 #: The file a typed-in voter list is saved as, in the vote's folder.
 TYPED_LIST = "typed voter list.csv"
+#: The file a voter list corrected by the operator is saved as, and the copy of the list as
+#: it was supplied (its own extension), both in the vote's folder.
+CORRECTED_LIST = "corrected voter list.csv"
+SUPPLIED_LIST = "voter list as supplied"
+
+#: OSU's own addresses, "name.#": a name (letters; a hyphen or apostrophe may join parts), a
+#: dot and a number, at osu.edu. The number has any length: OSU's own example is
+#: brutus.1@osu.edu, and many long-standing accounts have one to three digits. Every voter
+#: must have one (Sam's rule, 8 December 2026): Qualtrics appears to send ballots only to
+#: OSU addresses.
+OSU_ADDRESS = re.compile(r"[a-z]+(?:['-][a-z]+)*\.[0-9]+@osu\.edu", re.IGNORECASE)
+OSU_RULE = ("Every voter's address must be an OSU name.# address: a name, a dot and a "
+            "number, at osu.edu, such as rivera.1234@osu.edu or smith-jones.1@osu.edu. "
+            "Qualtrics appears to send the ballot only to OSU addresses.")
+
+
+def osu_problem(email):
+    """None if the address is an OSU name.# address; otherwise why not, in a few words."""
+    email = (email or "").strip()
+    if OSU_ADDRESS.fullmatch(email):
+        return None
+    domain = email.rpartition("@")[2].lower()
+    if domain == "buckeyemail.osu.edu":
+        return "is OSU's mailbox address; use the same name.# at osu.edu instead"
+    if domain != "osu.edu":
+        return "is not an OSU address"
+    return "is at osu.edu but is not a name.# address (a name, a dot and a number)"
+
+
+def osu_problems(people):
+    """One line for each voter whose address is not an OSU name.# address."""
+    return [f"{p['email']} {why}" for p in people
+            for why in [osu_problem(p["email"])] if why]
+
+
+def as_lines(people):
+    """Voters as the lines the address box reads back: 'Ana Rivera <rivera.1234@osu.edu>'."""
+    out = []
+    for p in people:
+        name = " ".join(x for x in (p.get("firstName", ""), p.get("lastName", "")) if x)
+        out.append(f"{name} <{p['email']}>" if name else p["email"])
+    return "\n".join(out)
 _ADDRESS = re.compile(r"[A-Za-z0-9._%+'\-]+@[A-Za-z0-9.\-]+[A-Za-z0-9]")
 
 
@@ -214,7 +256,7 @@ def voters_from_text(text):
     """The voters in addresses typed or pasted by the operator. Returns (people, problems).
 
     One address per line is the plain way. Also read: a name with the address, as an email
-    program writes it ('Ana Rivera <ana@osu.edu>', 'Rivera, Ana <rivera.1@osu.edu>'), and
+    program writes it ('Ana Rivera <rivera.1234@osu.edu>', 'Rivera, Ana <rivera.1234@osu.edu>'), and
     several addresses on a line or separated by semicolons or commas, as pasted from a To
     line. A line with no address in it is a problem, named by its line number, never
     quietly dropped; an address given twice is kept once.
@@ -260,6 +302,26 @@ def write_voter_list(path, people):
         for p in people:
             w.writerow([p["email"], p.get("firstName", ""), p.get("lastName", "")])
     return path
+
+
+def sent_verdict(t, invited):
+    """(passed, what to say) for a mailing's totals against the number of voters invited."""
+    bad = {k: t.get(k, 0) for k in ("failed", "bounced", "blocked", "skipped") if t.get(k)}
+    sent = t.get("sent", 0)
+    if bad:
+        what = ", ".join(f"{v} {k}" for k, v in bad.items())
+        return False, (f"{sent} of {invited} invitations sent; {what}. Not every voter has "
+                       "their ballot, so this vote cannot go on. Check the addresses on the "
+                       "voter list (Qualtrics appears to send only to OSU addresses), then "
+                       "begin the vote again in a new folder, and tell whoever looks after "
+                       "the program, who can remove this ballot from Qualtrics.")
+    if sent < invited:
+        return False, (f"{sent} of {invited} invitations sent so far, none failed. Qualtrics "
+                       "may still be sending: check again in a minute. The ballot can be "
+                       "closed once every invitation has gone out.")
+    return True, (f"All {invited} invitations were sent; none failed, bounced, was blocked "
+                  "or skipped." + (f" ({t['complaints']} marked as junk by the recipient.)"
+                                   if t.get("complaints") else ""))
 
 
 class VoteRun:
@@ -351,13 +413,45 @@ class VoteRun:
                         file=TYPED_LIST, voters=len(people))
         return path
 
-    def load_voters(self, csv_path):
+    def save_corrected_voters(self, people, supplied):
+        """Keep a voter list the operator corrected as a file in the vote's folder, with a
+        copy of the list as it was supplied, so the record shows both. Returns its path."""
+        kept = None
+        if supplied and os.path.exists(supplied) \
+                and os.path.dirname(os.path.abspath(supplied)) != os.path.abspath(self.folder):
+            ext = os.path.splitext(supplied)[1].lower()
+            kept = self.s.path(SUPPLIED_LIST + (ext if ext in EXCEL else ".csv"))
+            shutil.copyfile(supplied, kept)
+        path = write_voter_list(self.s.path(CORRECTED_LIST), people)
+        self.s.log.note(f"the operator corrected the voter list ({len(people)} voters) so that "
+                        f"every address is an OSU name.# address", file=CORRECTED_LIST,
+                        supplied=os.path.basename(supplied or ""),
+                        supplied_kept_as=os.path.basename(kept) if kept else None,
+                        voters=len(people))
+        return path
+
+    def load_voters(self, csv_path, require_osu=True):
+        """Load the voters into a contact list of their own. Every address must be an OSU
+        name.# address (OSU_RULE); a list with any other is refused, whole, saying which.
+        require_osu=False is for tools/live_dry_run.py's placeholder addresses only, and the
+        record says it was skipped."""
         self.s.require("load_voters")
         people, problems = read_voters(csv_path)
         if not people:
             self.s.log.problem("the voter list could not be used", path=csv_path,
                                problems=problems)
             raise StepError("No usable voters in that file.\n\n" + "\n".join(problems))
+        if require_osu:
+            bad = osu_problems(people)
+            if bad:
+                self.s.log.problem(f"{len(bad)} address(es) in the voter list are not OSU "
+                                   f"name.# addresses; nothing was loaded", path=csv_path,
+                                   problems=bad)
+                raise StepError(OSU_RULE + f"\n\n{len(bad)} address(es) to correct:\n"
+                                + "\n".join(bad[:12]) + ("\n…" if len(bad) > 12 else ""))
+        else:
+            self.s.log.note("the check that every address is an OSU name.# address was "
+                            "skipped (placeholder addresses, for a dry run)")
         # The vote's folder holds what went in as well as what came out, so the list is
         # copied in beside the ballots rather than merely pointed at. A year later the
         # original may be anywhere, or gone.
@@ -399,8 +493,27 @@ class VoteRun:
                                       self.s.meta["mailing_list_id"], subject,
                                       body_html=body_html, from_name=from_name,
                                       from_email=from_email)
-        self.s.complete("invite", distribution_id=did, invited=n, subject=subject)
+        # A new mailing has to be checked afresh before the ballot may be closed.
+        self.s.complete("invite", distribution_id=did, invited=n, subject=subject,
+                        invitations_sent=False)
         return did
+
+    def check_sent(self):
+        """Ask Qualtrics whether every invitation went out. The ballot cannot be closed until
+        a check finds every one sent and none failed, bounced, blocked or skipped (Sam's
+        rule, 8 December 2026). Only the mailing's totals are read, never who was sent
+        what. Returns (passed, what to tell the operator, the totals)."""
+        self.s.require("confirm_sent")
+        n = self.s.meta.get("invited", 0)
+        t = self.q.invitation_totals(self.s.meta["distribution_id"], self.s.meta["survey_id"])
+        passed, text = sent_verdict(t, n)
+        self.s.log.append("invitations", text, passed=passed, invited=n, **t)
+        if passed:
+            self.s.complete("confirm_sent", invitations_sent=True, sent_totals=t)
+        else:
+            self.s.meta["invitations_sent"] = False
+            self.s.save()
+        return passed, text, t
 
     def progress(self):
         """How the vote is going. Logged, so the record shows what was seen and when."""

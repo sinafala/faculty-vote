@@ -71,19 +71,19 @@ voters**: an Excel workbook (`.xlsx`) or a CSV file with an email column.
 The tabs are the vote, in order. A button is live only when its step is the one the
 procedure allows next — so the order cannot be got wrong.
 
-**What is done, and what is next.** A step that is one of its tab's tasks has a yellow edge
-round its button until it is done, then a green one. Under each tab's buttons a strip says
-what is still to do on the tab; when its tasks are complete, the strip turns green and shows
-a **Next** button to the tab that follows (after a tie, the Revote tab; otherwise straight to
-Record). The line above the log names the step it reports: "Checking the ballot: finished."
+**What is done, and what is next.** Under each tab's buttons a pale gold strip says what is
+still to do on the tab; when its tasks are complete, the strip turns green and a **Next**
+button beside it leads to the tab that follows (after a tie, the Revote tab; otherwise
+straight to Record). The line above the log names the step it reports: "Checking the ballot:
+finished."
 
 **The guide.** Every tab has **Guide me through this tab**: one step at a time, first what
 to prepare before the tab, then what to do on it, each marked done or "do this now" from the
-vote's own record. With **Start the guide on each tab** ticked (at the bottom of the window;
-on until turned off) it opens by itself. **Quick guide** opens the one-page summary, which
-also comes with the program (`Faculty Vote Quick Guide.html`: beside the program in the
-`.dmg`, in the Windows Start menu and in the portable zip). All of it is written in
-`guide.py`.
+vote's own record. It opens by itself as each tab is reached. **Hide the guide** hides it on
+every tab, and **Show the guide** (at the bottom of the window) brings it back; the program
+remembers which. **Quick guide** opens the one-page summary, which also comes with the
+program (`Faculty Vote Quick Guide.html`: beside the program in the `.dmg`, in the Windows
+Start menu and in the portable zip). All of it is written in `guide.py`.
 
 **1 Start.** Your name — this goes on every entry in the record, and is the only place the
 person actually running the vote is written down, because Qualtrics records the service
@@ -102,17 +102,25 @@ by item. Nothing can be sent to a voter until this passes.
 
 **3 Voters.** Choose the list — the chooser opens in this vote's own folder. For a short
 list, **Type the addresses instead…** takes them one per line, or pasted from an email's To
-line (`Ana Rivera <ana@osu.edu>; …`), and saves them as a file in the vote's folder. An Excel
-workbook is read from its first sheet; a CSV may be UTF-8 or what Excel on Windows saves as
-plain "CSV". An old `.xls` file must first be saved as `.xlsx`. **Look at the file first**
-tells you how many it found and names every row it could not use, by its row number. Then
-load them. The list is copied into the vote's folder as `voters.xlsx` or `voters.csv` and
-sealed along with everything else, so the record shows who was entitled to vote as well as
-how it went.
+line (`Ana Rivera <rivera.1234@osu.edu>; …`), and saves them as a file in the vote's folder.
+An Excel workbook is read from its first sheet; a CSV may be UTF-8 or what Excel on Windows
+saves as plain "CSV". An old `.xls` file must first be saved as `.xlsx`. **Every address
+must be the voter's OSU name.# address**: a name, a dot and a number, at osu.edu
+(`rivera.1234@osu.edu`, `smith-jones.1@osu.edu`; the number may have any length). Qualtrics
+appears to send the ballot only to OSU addresses. **Look at the file first** tells you how
+many it found, names every row it could not use by its row number, and lists any address
+that is not a name.# address. Then load them. If any address is not, nothing is loaded: the
+list opens for you to correct, and the corrected list is saved in the vote's folder beside
+the list as supplied. The list is copied into the vote's folder as `voters.xlsx` or
+`voters.csv` and sealed along with everything else, so the record shows who was entitled to
+vote as well as how it went.
 
 **4 Run.** Open the ballot, send the invitations (each voter gets a link that works once),
-refresh the count as often as you like, and close it. Every refresh is recorded, so the file
-shows what was known when.
+then **Check they were sent**. The ballot can be closed only once Qualtrics reports every
+invitation sent and none failed, bounced, blocked or skipped. If one fails, the vote cannot go
+on: correct the voter list and begin again in a new folder. (Only the mailing's totals are
+read, never who was sent what.) Refresh the count as often as you like, and close the ballot.
+Every check and refresh is recorded, so the file shows what was known when.
 
 **5 Result.** Download the ballots — once. The times they were cast are taken out, the file
 is made read-only and its fingerprint recorded. Count them. Only voters' ballots count: a

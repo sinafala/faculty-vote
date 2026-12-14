@@ -1,11 +1,34 @@
 # Changes
 
-## Unreleased
+## 3.1.0, not yet released
 
-- **Each tab shows where it stands.** A task's button has a yellow edge until the task is
-  done, then a green one. A strip under the buttons names what is still to do on the tab;
-  when its tasks are complete it turns green and shows a Next button to the tab that
-  follows. The window still fits a 13-inch laptop's screen.
+- **Every voter's address must be an OSU name.# address** (a name, a dot and a number, at
+  osu.edu: `rivera.1234@osu.edu`; the number may have any length, and a name may be
+  hyphenated). A list with any other address is not loaded. The program names each address
+  and why, opens the list for the operator to correct, and keeps the corrected list beside
+  the list as supplied. The same check runs on typed addresses.
+- **No name is filled in for the operator;** whoever runs the vote types their own.
+- **The log's title sits above its box,** flush with its left edge. The read-out has a little
+  room all round, and every read-out (log, checks, result, record, address box) uses one
+  font, a point smaller than the ordinary text.
+- **The ballot cannot be closed until every invitation is confirmed sent.** After sending,
+  Check they were sent asks Qualtrics for the mailing's totals. It passes only when every
+  invitation is reported sent and none failed, bounced, was blocked or skipped. If any did,
+  the vote cannot go on: correct the voter list and begin again. Only totals are read,
+  never who was sent what. Each check is in the record. (Not yet proven against the live
+  account.)
+- **Each tab shows where it stands.** A pale strip under the buttons names what is still to
+  do on the tab; when its tasks are complete it turns green, with a Next button beside it to
+  the tab that follows. The window still fits a 13-inch laptop's screen.
+- **The guide can be hidden on every tab** with its Hide the guide button, and brought back
+  with Show the guide at the bottom of the window (which replaces "Start the guide on each
+  tab"). The program remembers which.
+- **Text sizes are balanced:** the log's title, "What is/has happened", is a heading like the
+  tabs' own, and headings keep their proportion to the ordinary text on Windows as on a Mac.
+- **Readable in dark mode.** Text on the window's own background takes the system's colour
+  (white in dark mode), not navy or grey. The guide keeps its light green box, in dark ink,
+  with its buttons under the box, where dark mode no longer draws dark bands round them.
+- **The log lines up with the tabs** above it, and its read-out fills its frame.
 - **The line about the running step names it** ("Checking the ballot: finished.") and sits
   with the log it describes. A bare "Done." in the corner read as "this tab is done".
 - **"View it in Qualtrics" is gone.** Nobody can open the service account's surveys in

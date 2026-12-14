@@ -31,6 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
+from tkinter import font as tkfont
 
 import config
 import guide as guide_mod
@@ -42,11 +43,44 @@ from votecontrol import VoteRun
 
 APP = "Faculty candidate vote"
 MONO = ("Menlo", 11) if sys.platform == "darwin" else ("Consolas", 10)
-NAVY = "#1f3864"
+
+
+def mono():
+    """The font of every read-out (the log, the checks, the result, the record, the address
+    box): a point smaller than the window's ordinary text, all the same."""
+    return (MONO[0], max(font()[1] - 1, 9))
 MAXC = 6
-#: A step still to do, a step done, and a step that is not a task at present: the edge round
-#: a step's button, and the strip under each tab's buttons. (The words say it too.)
-TODO, DONE, IDLE = "#f2c94c", "#6fcf97", "#d3d3d3"
+#: The strip under each tab's buttons, as (fill, edge): pale gold while the tab has tasks
+#: still to do, pale green once they are done, grey when it has none at present. Kept pale,
+#: so the strip informs without outshouting the buttons. (The words say it too.)
+STRIP = {"todo": ("#fcf3d4", "#dcb54a"), "done": ("#e4f4e8", "#79c38f"),
+         "idle": ("#f2f2f2", "#cfcfcf")}
+
+
+def font(more=0, bold=False):
+    """A font `more` points larger than the window's ordinary text, so every size keeps its
+    proportion to that text on every system. Fixed sizes do not: the ordinary text is 13
+    points in Tk 8.6 on a Mac (the released program), 10 in Tk 9 (which counts points
+    differently: the same size on screen), and 9 on Windows.
+
+    The scale: ordinary text and the strips +0; a guide's or dialog's titles +1, bold; the
+    tabs' headings and the log's title +2, bold; the vote's title +4, bold; the count +7."""
+    size = abs(tkfont.nametofont("TkDefaultFont").actual("size")) or 13
+    return ("", size + more, "bold" if bold else "normal")
+
+
+def notebook_inset(root):
+    """How far inside a notebook's own edges the system draws its panel: (left, right).
+    The theme's padding for a notebook: 18 each side on a Mac, none on Windows."""
+    pad = ttk.Style(root).lookup("TNotebook", "padding")
+    try:
+        nums = [int(float(str(v))) for v in
+                (pad if isinstance(pad, (tuple, list)) else str(pad).split())]
+    except ValueError:
+        nums = []
+    if not nums:
+        return 0, 0
+    return nums[0], nums[2] if len(nums) >= 3 else nums[0]
 
 
 class App:
@@ -58,7 +92,8 @@ class App:
         root.title(APP)
         root.minsize(940, 700)
 
-        self.operator = tk.StringVar(value=config.default_operator())
+        # No name is filled in: whoever runs the vote types their own, every time.
+        self.operator = tk.StringVar(value="")
         self.client_id = tk.StringVar(value=os.environ.get("QUALTRICS_CLIENT_ID", ""))
         self.secret = tk.StringVar(value=os.environ.get("QUALTRICS_CLIENT_SECRET", ""))
         self.datacenter = tk.StringVar(
@@ -73,17 +108,16 @@ class App:
         self.typed_voters = ""                # what was last typed into the voter-list box
         self.connected = False                # the credentials have been checked this session
         self.step_name = ""                   # the step last started, for the line by the log
-        self.halos, self.strips, self.next_btns = {}, {}, {}
+        self.strips, self.next_btns = {}, {}
         self.fields = {}
         self.guides = {}
 
         # banner --------------------------------------------------------------
         top = ttk.Frame(root, padding=(12, 10, 12, 0))
         top.pack(fill="x")
-        self.title_lbl = ttk.Label(top, text="No vote open", font=("", 14, "bold"),
-                                   foreground=NAVY)
+        self.title_lbl = ttk.Label(top, text="No vote open", font=font(4, bold=True))
         self.title_lbl.pack(anchor="w")
-        self.next_lbl = ttk.Label(top, text="Start on the Start tab.", foreground="#444",
+        self.next_lbl = ttk.Label(top, text="Start on the Start tab.",
                                   wraplength=880, justify="left")
         self.next_lbl.pack(anchor="w", pady=(2, 8))
 
@@ -108,26 +142,39 @@ class App:
         self.build_revote()
         self.build_record()
 
-        box = ttk.LabelFrame(root, text="What has happened")
+        # The log: its title, a heading like the tabs' own, sits above its box at the box's
+        # left edge (a frame's own title is small print, set in from the edge); then the box,
+        # holding the line about the step now running and the read-out, with a little room
+        # all round.
+        logarea = ttk.Frame(root)
+        self.log_title = ttk.Label(logarea, text="What is/has happened",
+                                   font=font(2, bold=True))
+        self.log_title.pack(anchor="w", pady=(0, 3))
+        box = self.log_box = ttk.LabelFrame(logarea)
+        box.pack(fill="both", expand=True)
         # The line about the step now running belongs with the log it describes, and names
         # its step: "Checking the ballot: finished." A bare "Done." in a corner of the window
         # read as "this tab is done".
-        self.state_lbl = ttk.Label(box, text="No step is running.", foreground="#444")
-        self.state_lbl.pack(anchor="w", padx=6, pady=(2, 2))
+        self.state_lbl = ttk.Label(box, text="No step is running.")
+        self.state_lbl.pack(anchor="w", padx=6, pady=(4, 2))
         logbox = ttk.Frame(box)
-        logbox.pack(fill="both", expand=True)
-        self.log = tk.Text(logbox, height=6, wrap="word", font=MONO)
-        sb = ttk.Scrollbar(logbox, command=self.log.yview)
-        self.log.configure(yscrollcommand=sb.set)
-        self.log.pack(side="left", fill="both", expand=True)
-        sb.pack(side="right", fill="y")
+        logbox.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+        # The read-out has no focus ring, border or scroll bar (it scrolls with the trackpad
+        # or mouse wheel, and always shows the newest line).
+        self.log = tk.Text(logbox, height=6, wrap="word", font=mono(), borderwidth=0,
+                           highlightthickness=0)
+        self.log.pack(fill="both", expand=True)
 
         # The bottom bar, then the log, are given their room first, from the bottom up; the
         # tabs take what is left. On a short screen the tabs' text areas shrink, rather than
         # the buttons at the bottom falling off the window.
+        # The log and the bar line up with the tabs' panel, which the system draws inside the
+        # notebook's own edges (18 points in from each side on a Mac).
+        left, right = notebook_inset(root)
         bar = ttk.Frame(root)
-        bar.pack(side="bottom", fill="x", padx=12, pady=(0, 10))
-        box.pack(side="bottom", fill="both", expand=True, padx=12, pady=(8, 4))
+        bar.pack(side="bottom", fill="x", padx=(12 + left, 12 + right), pady=(0, 10))
+        logarea.pack(side="bottom", fill="both", expand=True, padx=(12 + left, 12 + right),
+                     pady=(8, 4))
         self.nb.pack_forget()
         self.nb.pack(fill="both", expand=True, padx=12)
         ttk.Button(bar, text="About", command=self.show_about).pack(side="right")
@@ -136,7 +183,7 @@ class App:
             side="right", padx=6)
         ttk.Button(bar, text="Quick guide", command=self.show_quick_guide).pack(
             side="right", padx=6)
-        ttk.Checkbutton(bar, text="Start the guide on each tab", variable=self.guide_each,
+        ttk.Checkbutton(bar, text="Show the guide", variable=self.guide_each,
                         command=self.guide_switched).pack(side="right", padx=12)
 
         self.say("Enter your name and the Qualtrics credentials on the Start tab, then "
@@ -159,12 +206,11 @@ class App:
 
     # ------------------------------------------------------------------ helpers
     def head(self, parent, text):
-        ttk.Label(parent, text=text, font=("", 13, "bold"), foreground=NAVY).pack(
+        ttk.Label(parent, text=text, font=font(2, bold=True)).pack(
             anchor="w", pady=(0, 2))
 
     def body(self, parent, text):
-        ttk.Label(parent, text=text, wraplength=860, justify="left",
-                  foreground="#444").pack(anchor="w", pady=(0, 10))
+        ttk.Label(parent, text=text, wraplength=860, justify="left").pack(anchor="w", pady=(0, 10))
 
     def grid(self, parent):
         f = ttk.Frame(parent)
@@ -182,26 +228,18 @@ class App:
         if button:
             ttk.Button(parent, text=button, command=cmd).grid(row=r * 2, column=2, padx=4)
         if hint and not button:               # beside the box: a line of its own costs height
-            ttk.Label(parent, text=hint, foreground="#666").grid(
+            ttk.Label(parent, text=hint).grid(
                 row=r * 2, column=2, sticky="w", padx=(4, 0))
         elif hint:
-            ttk.Label(parent, text=hint, foreground="#666").grid(
+            ttk.Label(parent, text=hint).grid(
                 row=r * 2 + 1, column=1, columnspan=2, sticky="w", pady=(0, 4))
         return e
 
     def button(self, parent, key, text, cmd, step=None, side="left"):
-        """A button of the window. One that is a task of its tab sits in a coloured edge:
-        yellow while the task is to do, green once done (see refresh_flow)."""
-        holder = parent
-        if key == "open" or any(key in keys for keys in guide_mod.REQUIRED.values()):
-            holder = tk.Frame(parent, bg=TODO, padx=3, pady=3)
-            holder.pack(side=side, padx=(0, 8), pady=4)
-            self.halos[key] = holder
-        b = ttk.Button(holder, text=text, command=cmd)
-        if holder is parent:
-            b.pack(side=side, padx=(0, 8), pady=6)
-        else:
-            b.pack()
+        """A button of the window. (What is still to do is said by the strip under a tab's
+        buttons, not by colouring the buttons themselves.)"""
+        b = ttk.Button(parent, text=text, command=cmd)
+        b.pack(side=side, padx=(0, 8), pady=6)
         self.buttons[key] = (b, step)
         return b
 
@@ -256,11 +294,20 @@ class App:
         return next((k for k, f in self.tabs.items() if str(f) == selected), None)
 
     def guide_switched(self):
+        """Show the guide on every tab, starting it on the tab in view, or hide it on every
+        tab; and remember which."""
         on = self.guide_each.get()
         config.save(guide="on" if on else "off")
+        for g in self.guides.values():
+            g.show() if on else g.hide()
         key = self.current_tab()
         if on and key:
             self.guides[key].start()
+
+    def hide_guide(self):
+        """The guide's own Hide button: as unticking Show the guide."""
+        self.guide_each.set(False)
+        self.guide_switched()
 
     def show_quick_guide(self):
         """Write the one-page Quick Guide beside this program's settings, and open it."""
@@ -279,8 +326,7 @@ class App:
                      "place the person actually running the vote is written down. It is asked "
                      "each time rather than assumed.")
         g = self.grid(t)
-        self.field(g, 0, "Your name", self.operator,
-                   hint="normally the department's administrative assistant", key="operator")
+        self.field(g, 0, "Your name", self.operator, key="operator")
         self.field(g, 1, "Qualtrics client id", self.client_id, key="client_id")
         self.field(g, 2, "Qualtrics client secret", self.secret, show="•",
                    hint="held in this window only, never written to disk", key="secret")
@@ -303,7 +349,7 @@ class App:
                      "from search engines. The check afterwards reads the survey back out of "
                      "Qualtrics and confirms each of those, one at a time. Nothing is sent to "
                      "any voter until that check passes.")
-        self.cand_lbl = ttk.Label(t, text="", foreground=NAVY, wraplength=860,
+        self.cand_lbl = ttk.Label(t, text="", wraplength=860,
                                   justify="left")
         self.cand_lbl.pack(anchor="w", pady=(0, 8))
         bar = ttk.Frame(t)
@@ -311,7 +357,7 @@ class App:
         self.button(bar, "build", "Create the ballot in Qualtrics", self.do_build, "build")
         self.button(bar, "preflight", "Check the ballot", self.do_preflight, "preflight")
         self.strip(t, "build")
-        self.checks = tk.Text(t, height=6, wrap="word", font=MONO)
+        self.checks = tk.Text(t, height=6, wrap="word", font=mono())
         self.checks.pack(fill="both", expand=True, pady=(10, 0))
 
     def build_voters(self):
@@ -348,12 +394,14 @@ class App:
         bar.pack(fill="x", pady=(8, 0))
         self.button(bar, "open_ballot", "Open the ballot", self.do_open_ballot, "open")
         self.button(bar, "invite", "Send the invitations", self.do_invite, "invite")
+        self.button(bar, "checksent", "Check they were sent", self.do_check_sent,
+                    "confirm_sent")
         self.button(bar, "progress", "Refresh the count", self.do_progress)
         self.button(bar, "close", "Close the ballot", self.do_close, "close")
         self.strip(t, "run")
-        self.count_lbl = ttk.Label(t, text="", font=("", 20, "bold"), foreground=NAVY)
+        self.count_lbl = ttk.Label(t, text="", font=font(7, bold=True))
         self.count_lbl.pack(anchor="w", pady=(16, 2))
-        self.quorum_lbl = ttk.Label(t, text="", foreground="#444")
+        self.quorum_lbl = ttk.Label(t, text="")
         self.quorum_lbl.pack(anchor="w")
 
     def build_result(self):
@@ -371,7 +419,7 @@ class App:
         self.button(bar, "count", "Count them", self.do_count, "count")
         self.button(bar, "openreport", "Open the written result", self.do_open_result)
         self.strip(t, "result")
-        self.result_txt = tk.Text(t, height=6, wrap="word", font=MONO)
+        self.result_txt = tk.Text(t, height=6, wrap="word", font=mono())
         self.result_txt.pack(fill="both", expand=True, pady=(10, 0))
 
     def build_revote(self):
@@ -382,8 +430,7 @@ class App:
                      "votes. The revote is a fresh ballot between just those candidates, "
                      "recorded inside this vote's own folder, and it runs through the same "
                      "steps from the beginning.")
-        self.revote_lbl = ttk.Label(t, text="", wraplength=860, justify="left",
-                                    foreground=NAVY)
+        self.revote_lbl = ttk.Label(t, text="", wraplength=860, justify="left")
         self.revote_lbl.pack(anchor="w", pady=(0, 10))
         bar = ttk.Frame(t)
         bar.pack(fill="x")
@@ -407,7 +454,7 @@ class App:
         self.button(bar, "openaudit", "Open the audit report", self.do_open_audit)
         self.button(bar, "openfolder", "Show the folder", self.do_open_folder)
         self.strip(t, "rec")
-        self.rec_txt = tk.Text(t, height=6, wrap="word", font=MONO)
+        self.rec_txt = tk.Text(t, height=6, wrap="word", font=mono())
         self.rec_txt.pack(fill="both", expand=True, pady=(10, 0))
 
     # -------------------------------------------------------------- the engine
@@ -461,36 +508,31 @@ class App:
                 "revotes": m.get("revotes") or []}
 
     def refresh_flow(self):
-        """Colour each task's button (yellow to do, green done), and under each tab's buttons
-        say what is still to do, or that the tab's tasks are complete with a Next button."""
+        """Under each tab's buttons, say what is still to do on the tab (a pale gold strip),
+        or that its tasks are complete (pale green), with a Next button beside it."""
         facts = self.flow_facts()
-        colour = {"todo": TODO, "done": DONE, "idle": IDLE}
-        for key, halo in self.halos.items():
-            halo.config(bg=colour[guide_mod.button_state(key, **facts)])
         self.next_btns = {}
         for tab, frame in self.strips.items():
             for w in frame.winfo_children():
                 w.destroy()
             st = guide_mod.tab_status(tab, **facts)
-            bg = colour[st["state"]]
-            box = tk.Frame(frame, bg=bg, padx=10, pady=6)
-            box.pack(fill="x")
+            fill, edge = STRIP[st["state"]]
+            if st["next"]:                    # an ordinary button, beside the strip
+                name = guide_mod.BY_TAB[st["next"]].name
+                b = ttk.Button(frame, text=f"Next: the {name} tab  ▸",
+                               command=lambda t=st["next"]: self.go_to_tab(t))
+                b.pack(side="right", padx=(8, 0))
+                self.next_btns[tab] = b
+            box = tk.Frame(frame, bg=fill, highlightbackground=edge, highlightcolor=edge,
+                           highlightthickness=1, padx=8, pady=3)
+            box.pack(side="left", fill="x", expand=True)
             text = ("✓  " if st["state"] == "done" else "") + st["text"]
             if st["todo"]:
-                text += "   " + "   ·   ".join(
+                text += "  " + "  ·  ".join(
                     guide_mod.TASK_NAME.get(k) or self.buttons[k][0].cget("text").rstrip("…")
                     for k in st["todo"])
-            tk.Label(box, text=text, bg=bg, fg="#222222", font=("", 13, "bold"), anchor="w",
-                     justify="left", wraplength=600 if st["next"] else 860).pack(side="left")
-            if st["next"]:
-                name = guide_mod.BY_TAB[st["next"]].name
-                b = tk.Label(box, text=f"Next: the {name} tab  ▸", bg="#1b6e3c", fg="white",
-                             font=("", 14, "bold"), padx=18, pady=7, cursor="hand2",
-                             takefocus=1)
-                b.pack(side="right")
-                for event in ("<Button-1>", "<Return>", "<space>"):
-                    b.bind(event, lambda _e, t=st["next"]: self.go_to_tab(t))
-                self.next_btns[tab] = b
+            tk.Label(box, text=text, bg=fill, fg="#222222", font=font(), anchor="w",
+                     justify="left", wraplength=640 if st["next"] else 860).pack(side="left")
 
     def go_to_tab(self, tab):
         """Show a tab (its guide opens if the guide is set to start on each tab)."""
@@ -686,12 +728,44 @@ class App:
             self.say("  " + m)
         if people:
             self.say("  first few: " + ", ".join(x["email"] for x in people[:4]))
+        bad = votecontrol.osu_problems(people)
+        if bad:
+            self.say(f"  {len(bad)} address(es) are not OSU name.# addresses (such as "
+                     f"rivera.1234@osu.edu), and must be corrected before loading:")
+            for m in bad:
+                self.say("    " + m)
+            self.say("  Load them into Qualtrics opens the list to correct them.")
+
+    def correct_voters(self, people, path):
+        """Show the whole list in the address box, with the addresses that are not OSU
+        name.# addresses named above it, to correct in place. Returns the corrected list's
+        path in the vote's folder, or None if the operator cancelled."""
+        bad = votecontrol.osu_problems(people)
+        dlg = TypeVotersDialog(self.root, votecontrol.as_lines(people), problems=bad)
+        self.root.wait_window(dlg.top)
+        if not dlg.result:
+            return None
+        fixed, self.typed_voters = dlg.result
+        out = self.run.save_corrected_voters(fixed, path)
+        self.voters_path.set(out)
+        self.say(f"The voter list was corrected ({len(fixed)} voters) and saved as "
+                 f"{os.path.basename(out)} in this vote's folder; the list as supplied is "
+                 f"kept beside it.")
+        return out
 
     def do_load_voters(self):
         p = self.voters_path.get().strip()
         if not p:
             messagebox.showinfo(APP, "Choose the voter list first.")
             return
+        if self.run is not None and os.path.exists(p) and self.run.can("load_voters")[0]:
+            people, _ = votecontrol.read_voters(p)
+            if votecontrol.osu_problems(people):     # put right first, then load
+                p = self.correct_voters(people, p)
+                if not p:
+                    self.say("Not loaded: the voter list still has addresses that are not "
+                             "OSU name.# addresses.")
+                    return
 
         def then(out):
             added, problems = out
@@ -727,8 +801,18 @@ class App:
 
         def then(did):
             self.say(f"Invitations sent to {n} voter(s). Distribution {did}.")
-            self.say("Refresh the count to watch them come in.")
+            self.say("In a minute, click Check they were sent: the ballot can be closed only "
+                     "once every invitation has gone out. Refresh the count to watch the "
+                     "votes come in.")
         self.work("Sending the invitations", go, then)
+
+    def do_check_sent(self):
+        def then(out):
+            passed, text, _ = out
+            self.say(text)
+            if not passed:
+                messagebox.showwarning(APP, text)
+        self.work("Checking the invitations were sent", self.run.check_sent, then)
 
     def do_progress(self):
         def then(c):
@@ -850,19 +934,25 @@ class GuidePanel:
     """A tab's guide, at the top of the tab.
 
     Idle, it is one button: "Guide me through this tab". Running, it shows one step at a time
-    (what to prepare before the tab, then what to do on it) with Back, Next and Leave, each
-    step marked done or "do this now" from the vote's own record, and the button or box it
-    is about given the keyboard focus. Its last step offers the tab where the vote goes next.
-    The words are in guide.py.
+    (what to prepare before the tab, then what to do on it) with Back and Next, each step
+    marked done or "do this now" from the vote's own record, and the button or box it is
+    about given the keyboard focus. Its last step offers the tab where the vote goes next.
+    Either way it offers "Hide the guide", which hides it on every tab until Show the guide
+    (at the bottom of the window) is ticked again. The words are in guide.py.
+
+    The words sit in a light green box, in dark ink that reads in light and dark mode alike.
+    The buttons sit under the box, on the window's own background: a button drawn on a
+    background coloured by hand gets dark bands above and below it in dark mode.
     """
-    BG, EDGE, INK = "#e9f5ec", "#9cc9a4", "#222222"
+    BG, EDGE, INK, TITLE = "#e9f5ec", "#9cc9a4", "#222222", "#1f3864"
 
     def __init__(self, app, parent, key):
-        self.app, self.key = app, key
+        self.app, self.key, self.parent = app, key, parent
         self.g = guide_mod.BY_TAB[key]
         self.i = -1
         self.frame = ttk.Frame(parent)
-        self.frame.pack(fill="x", pady=(0, 8))
+        if app.guide_each.get():              # packed first, so at the top of the tab
+            self.frame.pack(fill="x", pady=(0, 8))
         self.title_lbl = None
         self.render()
 
@@ -870,7 +960,24 @@ class GuidePanel:
     def running(self):
         return self.i >= 0
 
+    @property
+    def shown(self):
+        return bool(self.frame.winfo_manager())
+
+    def hide(self):
+        self.i = -1
+        self.frame.pack_forget()
+
+    def show(self):
+        """Put the guide back at the top of its tab (above whatever was packed first)."""
+        if not self.shown:
+            first = [w for w in self.parent.pack_slaves() if w is not self.frame]
+            self.frame.pack(fill="x", pady=(0, 8), **({"before": first[0]} if first else {}))
+        self.render()
+
     def start(self):
+        if not self.shown:
+            self.show()
         done, nxt = self.app.progress()
         self.i = guide_mod.first_step(self.g, done, nxt)
         self.render()
@@ -891,38 +998,36 @@ class GuidePanel:
         else:
             self.leave()
 
-    def label(self, parent, text, **kw):
-        kw.setdefault("fg", self.INK)
-        lbl = tk.Label(parent, text=text, bg=self.BG, justify="left", anchor="w", **kw)
-        lbl.pack(anchor="w", fill="x")
-        return lbl
-
     def render(self, focus=True):
         for w in self.frame.winfo_children():
             w.destroy()
         self.title_lbl = None
         if not self.running:
+            self.hide_btn = ttk.Button(self.frame, text="Hide the guide",
+                                       command=self.app.hide_guide)
+            self.hide_btn.pack(side="right")
             ttk.Button(self.frame, text="▶  Guide me through this tab",
-                       command=self.start).pack(anchor="e")
+                       command=self.start).pack(side="right", padx=(0, 6))
             return
         n, s = len(self.g.steps), self.g.steps[self.i]
         done, nxt = self.app.progress()
         mark = {"done": "   ✓ done", "next": "   ← do this now",
                 "": ""}[guide_mod.status(s, done, nxt)]
-        box = tk.Frame(self.frame, bg=self.BG, highlightbackground=self.EDGE,
-                       highlightthickness=1, padx=12, pady=8)
-        box.pack(fill="x")
         when = "before you use this tab" if s.before else "on this tab"
+        box = tk.Frame(self.frame, bg=self.BG, highlightbackground=self.EDGE,
+                       highlightcolor=self.EDGE, highlightthickness=1, padx=12, pady=8)
+        box.pack(fill="x")
         top = tk.Frame(box, bg=self.BG)
         top.pack(fill="x")
-        self.title_lbl = tk.Label(top, text=s.title + mark, bg=self.BG, fg=NAVY,
-                                  font=("", 13, "bold"), anchor="w")
+        self.title_lbl = tk.Label(top, text=s.title + mark, bg=self.BG, fg=self.TITLE,
+                                  font=font(1, bold=True), anchor="w")
         self.title_lbl.pack(side="left")
         tk.Label(top, text=f"Guide: the {self.g.name} tab — step {self.i + 1} of {n}, {when}",
                  bg=self.BG, fg="#555555").pack(side="right")
-        self.label(box, s.text, wraplength=820).pack_configure(pady=(2, 6))
-        bar = tk.Frame(box, bg=self.BG)
-        bar.pack(anchor="w", fill="x")
+        tk.Label(box, text=s.text, bg=self.BG, fg=self.INK, wraplength=820, justify="left",
+                 anchor="w").pack(anchor="w", fill="x", pady=(2, 0))
+        bar = ttk.Frame(self.frame)           # under the box, on the window's background
+        bar.pack(anchor="w", fill="x", pady=(4, 0))
         self.back_btn = ttk.Button(bar, text="Back", command=self.back)
         self.back_btn.pack(side="left")
         if self.i == 0:
@@ -930,14 +1035,15 @@ class GuidePanel:
         last = self.i + 1 == n
         self.next_btn = ttk.Button(bar, text="Finish" if last else "Next", command=self.next)
         self.next_btn.pack(side="left", padx=6)
-        ttk.Button(bar, text="Leave the guide", command=self.leave).pack(side="left")
+        self.hide_btn = ttk.Button(bar, text="Hide the guide", command=self.app.hide_guide)
+        self.hide_btn.pack(side="right")
         where = guide_mod.tab_for(nxt)
         self.goto_btn = None
         if last and where and where != self.key:
             self.goto_btn = ttk.Button(
                 bar, text=f"Go to the {guide_mod.BY_TAB[where].name} tab ▸",
                 command=lambda: self.app.goto(where))
-            self.goto_btn.pack(side="right")
+            self.goto_btn.pack(side="right", padx=(0, 6))
         widget = self.app.widget_for(s.points_to) if s.points_to else None
         if focus and widget is not None and self.app.current_tab() == self.key:
             widget.focus_set()
@@ -947,24 +1053,38 @@ class TypeVotersDialog:
     """A box to type or paste the voters' email addresses into, for a list too short to be
     worth a file. What the text means is decided by votecontrol.voters_from_text."""
 
-    def __init__(self, parent, text=""):
+    def __init__(self, parent, text="", problems=None):
+        """problems: when correcting a list, the addresses that are wrong, shown above the
+        box (the box then holds the whole list, to correct in place)."""
         self.result = None
         self.top = tk.Toplevel(parent)
-        self.top.title("Type the voters' addresses")
+        self.top.title("Correct the voters' addresses" if problems
+                       else "Type the voters' addresses")
         self.top.transient(parent)
         self.top.grab_set()
         f = ttk.Frame(self.top, padding=16)
         f.pack(fill="both", expand=True)
-        ttk.Label(f, text="The email addresses of the faculty who may vote, one per line.",
-                  font=("", 13, "bold"), foreground=NAVY).pack(anchor="w")
-        ttk.Label(f, text="A name may go with an address, as an email program writes it: "
-                          "Ana Rivera <ana@osu.edu>. Addresses pasted from an email's To line "
-                          "work too. Each voter once, and nobody else.",
-                  foreground="#444", wraplength=520, justify="left").pack(anchor="w",
-                                                                           pady=(2, 8))
+        if problems:
+            ttk.Label(f, text=f"{len(problems)} address(es) need correcting before the voters "
+                              f"can be loaded.", font=font(1, bold=True)).pack(anchor="w")
+            ttk.Label(f, text=votecontrol.OSU_RULE, wraplength=520, justify="left").pack(
+                anchor="w", pady=(2, 4))
+            ttk.Label(f, text="\n".join(problems[:10]) + ("\n…" if len(problems) > 10 else ""),
+                      font=mono(), justify="left").pack(anchor="w", pady=(0, 6))
+            ttk.Label(f, text="Correct them in the list below (each voter's own name.# "
+                              "address), then click Use these.", wraplength=520,
+                      justify="left").pack(anchor="w", pady=(0, 8))
+        else:
+            ttk.Label(f, text="The email addresses of the faculty who may vote, one per line.",
+                      font=font(1, bold=True)).pack(anchor="w")
+            ttk.Label(f, text="Each must be an OSU name.# address, such as rivera.1234@osu.edu. "
+                              "A name may go with it, as an email program writes it: Ana Rivera "
+                              "<rivera.1234@osu.edu>. Addresses pasted from an email's To line "
+                              "work too. Each voter once, and nobody else.", wraplength=520,
+                      justify="left").pack(anchor="w", pady=(2, 8))
         box = ttk.Frame(f)
         box.pack(fill="both", expand=True)
-        self.text = tk.Text(box, width=64, height=14, wrap="none", font=MONO)
+        self.text = tk.Text(box, width=64, height=14, wrap="none", font=mono())
         sb = ttk.Scrollbar(box, command=self.text.yview)
         self.text.configure(yscrollcommand=sb.set)
         self.text.pack(side="left", fill="both", expand=True)
@@ -983,6 +1103,12 @@ class TypeVotersDialog:
         if not people:
             messagebox.showinfo(APP, "There is no email address here yet. Type one address "
                                      "per line." + (f"\n\n{shown}" if problems else ""))
+            return
+        bad = votecontrol.osu_problems(people)
+        if bad:                               # these must be put right: no "use them anyway"
+            messagebox.showwarning(
+                APP, votecontrol.OSU_RULE + f"\n\n{len(bad)} address(es) to correct:\n"
+                + "\n".join(bad[:10]) + ("\n…" if len(bad) > 10 else ""))
             return
         if problems and not messagebox.askyesno(
                 APP, f"{len(people)} address(es) found.\n\n{len(problems)} line(s) could not "
@@ -1008,8 +1134,9 @@ class NewVoteDialog:
             self.guide_box = tk.Frame(self.top, bg=bg, highlightbackground=GuidePanel.EDGE,
                                       highlightthickness=1, padx=12, pady=8)
             self.guide_box.pack(fill="x", padx=16, pady=(16, 0))
-            tk.Label(self.guide_box, text="Guide: what goes in each box", bg=bg, fg=NAVY,
-                     font=("", 13, "bold"), anchor="w").pack(anchor="w", fill="x")
+            tk.Label(self.guide_box, text="Guide: what goes in each box", bg=bg,
+                     fg=GuidePanel.TITLE, font=font(1, bold=True), anchor="w").pack(
+                anchor="w", fill="x")
             for s in guide_mod.NEW_VOTE:
                 tk.Label(self.guide_box, text=f"{s.title}: {s.text}", bg=bg,
                          fg=GuidePanel.INK, wraplength=560, justify="left",
@@ -1028,8 +1155,7 @@ class NewVoteDialog:
                                                                    padx=(6, 0))
         ttk.Label(f, text="Everything to do with this vote lives here \u2014 the voter list "
                           "going in, and the ballots, result and record coming out. Use a "
-                          "new, empty folder for each vote.",
-                  foreground="#666", wraplength=470, justify="left").grid(
+                          "new, empty folder for each vote.", wraplength=470, justify="left").grid(
             row=1, column=1, sticky="w", padx=6, pady=(0, 10))
 
         ttk.Label(f, text="What is this vote called?").grid(row=2, column=0, sticky="w",
@@ -1053,8 +1179,7 @@ class NewVoteDialog:
         self.eligible = tk.StringVar(value="25")
         ttk.Entry(f, textvariable=self.eligible, width=8).grid(row=4, column=1, sticky="w",
                                                                pady=4, padx=6)
-        ttk.Label(f, text="The quorum is worked out from this and is shown on the Build tab.",
-                  foreground="#666", wraplength=440,
+        ttk.Label(f, text="The quorum is worked out from this and is shown on the Build tab.", wraplength=440,
                   justify="left").grid(row=5, column=1, sticky="w", padx=6)
 
         bar = ttk.Frame(f)

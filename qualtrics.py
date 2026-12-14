@@ -19,6 +19,9 @@ request body is how 3.0.1's ranking question failed):
   voters, open, three ballots through the API, close, download, count, seal, verify), and
   the export's shape for those ballots, which Qualtrics marks "Imported". Not covered: the
   invitation email and the voting page, which only a person's test can show.
+- Not yet proven live: invitation_totals (GET /distributions/{id}?surveyId=…, added
+  8 December 2026). Its shape, a "stats" object of totals, is from community and
+  third-party sources, not a live call; only a real invitation can prove it.
 Where Qualtrics needs a retry (survey indexing lag on export) that is built in, because it
 is not an error, it is how the service behaves.
 
@@ -495,6 +498,21 @@ class Qualtrics:
             "surveyLink": {"surveyId": sid, "type": "Individual"},
             "sendDate": _utc_stamp()})
         return dist["id"]
+
+    #: The totals Qualtrics reports for a mailing that say whether it went out.
+    MAIL_TOTALS = ("sent", "failed", "bounced", "blocked", "skipped", "complaints")
+
+    def invitation_totals(self, did, sid):
+        """How many of a mailing's invitations Qualtrics has sent, and how many failed,
+        bounced, were blocked or skipped: totals for the whole mailing, nothing else. Never
+        the per-person history, which would say who has voted."""
+        d = self.call("GET", f"/distributions/{did}?surveyId={urllib.parse.quote(sid)}")
+        stats = d.get("stats") if isinstance(d, dict) else None
+        if not isinstance(stats, dict) or "sent" not in stats:
+            raise QualtricsError(
+                "Qualtrics did not say how many invitations it has sent. Check again in a "
+                "minute; if this goes on, tell whoever looks after the program.")
+        return {k: int(stats.get(k) or 0) for k in self.MAIL_TOTALS}
 
     def counts(self, sid):
         """How the vote is going. Qualtrics counts respondents' ballots as "auditable", and

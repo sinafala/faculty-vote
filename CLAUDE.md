@@ -52,6 +52,16 @@ None touches the network. All must pass before a commit; CI only confirms them.
   names or addresses with ballots, no IP addresses, no times of voting, no per-voter status
   from Qualtrics, and no sharing of a ballot with anyone. Sealing the record deletes the
   survey and the voter list from Qualtrics, and nothing is sealed if that fails; keep it so.
+- **Every voter's address must be an OSU name.# address** (Sam, 8 December 2026):
+  `votecontrol.OSU_ADDRESS`, a name (hyphen or apostrophe allowed), a dot and a number of
+  any length, at osu.edu. Not exactly four digits: OSU's own example is brutus.1, and real
+  addresses have numbers of every length. `load_voters` refuses a list with any other address;
+  `require_osu=False` is for the dry run's placeholders only. Example addresses in code,
+  tests and documents use this form (`rivera.1234@osu.edu`).
+- **Every invitation must be sent before the ballot can close** (Sam, 8 December 2026).
+  `confirm_sent` passes only when Qualtrics' totals for the mailing show every invitation
+  sent and none failed, bounced, blocked or skipped. It reads totals only: never a
+  distribution's per-person history, which would show who has voted.
 - **Only what has been sent to Qualtrics is proven.** The stand-in accepts what it is told
   to; 3.0.1's ranking question passed every offline test and Qualtrics refused it. After
   changing any request, Sam runs `tools/live_dry_run.py` (it needs the credentials), and

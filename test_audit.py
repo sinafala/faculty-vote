@@ -49,6 +49,7 @@ def build_session(root, export, title="Test vote", candidates=None, eligible=25,
     s.complete("open")
     s.log.confirm("Send the invitation to 25 voters?", "yes")
     s.complete("invite", distribution_id="EMD_1")
+    s.complete("confirm_sent", invitations_sent=True)
     s.complete("close")
     s.record_responses(src)
     s.complete("download")

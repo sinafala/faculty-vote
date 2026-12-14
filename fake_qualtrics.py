@@ -13,12 +13,15 @@ Modes:
     noprivs     the contact-list call fails the way the real one did before it was fixed
     slowindex   the export 404s twice first, as the real one does on a new survey
     badsecret   the token endpoint rejects the client
+    mailslow    a mailing reports nothing sent at the first look, everything at the next
+    bounce      a mailing reports one invitation bounced
 """
 import io
 import json
 import re
 import sys
 import threading
+import urllib.parse
 import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -225,7 +228,7 @@ class H(BaseHTTPRequestHandler):
 
         if p == "/API/v3/distributions":
             did = nid("EMD")
-            STATE["distributions"][did] = body
+            STATE["distributions"][did] = {**body, "checks": 0}
             return self._send(200, {"result": {"id": did}})
 
         m = re.match(r"^/API/v3/surveys/([^/]+)/permissions/collaborations$", p)
@@ -251,6 +254,26 @@ class H(BaseHTTPRequestHandler):
                 {"id": sid, "name": s["name"], "isActive": s["active"],
                  "lastModified": "2026-12-08T00:00:00Z"}
                 for sid, s in STATE["surveys"].items()]}})
+
+        m = re.match(r"^/API/v3/distributions/([^/]+)$", p)
+        if m:                                     # a mailing's totals (never who got what)
+            d = STATE["distributions"].get(m.group(1))
+            if d is None:
+                return self._send(404, err("RTE_1", "No such distribution", "404 - Not Found"))
+            sid = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get(
+                "surveyId", [""])[0]
+            if sid != d["surveyLink"]["surveyId"]:  # Qualtrics needs the survey to find it
+                return self._send(400, err("RTE_2", "surveyId is required", "400 - Bad Request"))
+            d["checks"] += 1
+            n = len(STATE["contacts"].get(d["recipients"]["mailingListId"], []))
+            stats = {"sent": n, "failed": 0, "started": 0, "bounced": 0, "opened": 0,
+                     "skipped": 0, "finished": 0, "complaints": 0, "blocked": 0}
+            if MODE == "mailslow" and d["checks"] == 1:   # still sending, at the first look
+                stats["sent"] = 0
+            if MODE == "bounce":                  # one address bounced
+                stats["bounced"] = 1
+            return self._send(200, {"result": {"id": m.group(1), "requestType": "Invite",
+                                               "requestStatus": "Done", "stats": stats}})
 
         m = re.match(r"^/API/v3/directories/([^/]+)/mailinglists$", p)
         if m:                                     # every contact list in the directory

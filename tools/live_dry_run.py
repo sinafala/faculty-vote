@@ -140,7 +140,7 @@ def main():
             fh.write("Email,First name,Last name\n" + "".join(
                 f"dry.run.voter{i}@example.edu,Dry,Run {i}\n" for i in range(1, 4)))
         step("load the voter list (placeholder addresses; nobody is emailed)",
-             lambda: run.load_voters(voters))
+             lambda: run.load_voters(voters, require_osu=False))
         step("open the ballot", run.open_ballot)
 
         sid = run.s.meta["survey_id"]

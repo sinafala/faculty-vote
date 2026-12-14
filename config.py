@@ -75,18 +75,6 @@ def save(**kw):
     return data
 
 
-def default_operator():
-    """The name to pre-fill. The operator still has to confirm it."""
-    return get("operator_name", "")
-
-
-def remember_operator(name):
-    """Called after the operator has confirmed their name for a session."""
-    if name and name.strip():
-        save(operator_name=name.strip())
-    return name
-
-
 def main():
     import textout
     textout.utf8()

@@ -78,8 +78,8 @@ def main():
         check("the default directory is chosen", dirid == "POOL_default", f"{dirname}")
         lid = q.create_contact_list(dirid, "Test voters")
         added, badrows = q.add_contacts(dirid, lid, [
-            {"email": "a@osu.edu", "firstName": "A", "lastName": "One"},
-            {"email": "b@osu.edu"},
+            {"email": "one.1001@osu.edu", "firstName": "A", "lastName": "One"},
+            {"email": "two.1002@osu.edu"},
             {"email": "", "firstName": "No"},
             {"email": "not-an-email"}])
         check("good addresses are loaded", added == 2, str(added))
@@ -93,6 +93,11 @@ def main():
         dist = list(fake_qualtrics.STATE["distributions"].values())[0]
         check("each voter gets an individual link",
               dist["surveyLink"]["type"] == "Individual", dist["surveyLink"]["type"])
+        tot = q.invitation_totals(did, sid)
+        check("the mailing's totals say how many were sent, and none failed",
+              tot["sent"] == len(fake_qualtrics.STATE["contacts"][lid])
+              and not any(tot[k] for k in ("failed", "bounced", "blocked", "skipped")),
+              str(tot))
         try:
             q.send_invitations(sid, lid, "Ballot", body_html="<p>no link here</p>")
             check("an invitation with no ballot link is refused", False, "it was allowed")
