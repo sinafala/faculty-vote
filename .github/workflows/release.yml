@@ -103,6 +103,9 @@ jobs:
       - name: The window's tests (macOS)
         if: runner.os == 'macOS'
         continue-on-error: true      # runners' GUI sessions vary
+        timeout-minutes: 15          # a suite that waits for good must not hold the build
+        env:
+          PYTHONUNBUFFERED: "1"      # each line as it is printed, so the log is in order
         run: python test_gui.py
 
       - name: Inno Setup (Windows)
