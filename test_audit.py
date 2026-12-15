@@ -59,6 +59,15 @@ def dump_json(obj, path):
         json.dump(obj, fh, indent=2)
 
 
+def remove_tree(path):
+    """Delete a folder and all it holds. Windows will not delete a read-only file, and the
+    stored ballots are one, so each file is made writable first."""
+    for folder, _, files in os.walk(path):
+        for name in files:
+            os.chmod(os.path.join(folder, name), 0o644)
+    shutil.rmtree(path)
+
+
 def run_ballot(s, export, archive=True):
     """Take a ballot (a first vote, or a revote begun from one) from created to counted, and
     sealed if asked, through the state machine, as the app would."""
@@ -672,7 +681,7 @@ def main():
         check("a revote struck from session.json's list is caught, and still checked",
               code == 1 and "the log records ['revote-1']" in out and "── revote-1" in out,
               f"exit {code}")
-        shutil.rmtree(os.path.join(forged["folder"], "revote-1"))
+        remove_tree(os.path.join(forged["folder"], "revote-1"))
         code, out = verify(forged["folder"])
         check("a revote's folder removed is caught",
               code == 1 and "the record of revote-1 is missing" in out, f"exit {code}")
