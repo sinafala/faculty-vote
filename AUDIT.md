@@ -11,7 +11,10 @@ sessions/2027-02-11_soc-search/
     audit.jsonl         the hash-chained log of everything that happened
     responses.csv       the ballots as downloaded, without their times; read-only
     result.txt
-    result.html         the written result
+    result.html         the written result of this ballot, the result first
+    final_result.txt
+    final_result.html   the whole vote's result, where a revote or the chair settled a
+                        position: the final result first, then every step in full
     audit_report.html   the log rendered for a human, with the verification verdict
     manifest.json       checksums of every content file, written when the record is sealed
     revote-1/           a nested session, same shape, if a revote was needed

@@ -117,15 +117,19 @@ beforehand if you like, and the ballots, result and record all land there too. U
 folder each time, empty or holding only its voter list: the app refuses to start a second
 vote in a folder that already holds one.
 
-**2 Build.** Creates the survey: a Yes/No/Abstain question per candidate on the first page,
-then the ranking, a question for each place ("Your 1st choice", "Your 2nd choice", …), each
+**2 Build.** Creates the survey. Its first page asks, of each candidate, "Does [candidate]
+meet the basic requirements of the search?": Yes, No or Abstain, and each needs an answer.
+Then the ranking, a question for each place ("Your 1st choice", "Your 2nd choice", …), each
 on a page of its own. The 1st place offers the candidates and "No one"; each later place
 offers only those not yet ranked (Qualtrics' carry forward), so nobody can be ranked twice.
-None is required, so a voter ranks as many as they like. (Should a ballot still name a
-candidate in two places, its ranking is set aside; its offer votes still count.) Then
-invitation-only, one-vote-per-person, anonymous, and hidden from search engines. **Check
-the ballot** reads all of that back out of Qualtrics, pages included, and confirms it item
-by item. Nothing can be sent to a voter until this passes.
+No place is required, so a voter ranks as many as they like. (Should a ballot still name a
+candidate in two places, its ranking is set aside; its offer votes still count.) The
+candidates are listed in a random order, which the program sets afresh for each vote and
+each revote, and records. A vote on one candidate has the first page only: there is nothing
+to rank. A revote has the ranking only. Then invitation-only, one-vote-per-person,
+anonymous, and hidden from search engines. **Check the ballot** reads all of that back out
+of Qualtrics, pages included, and confirms it item by item. Nothing can be sent to a voter
+until this passes.
 
 **3 Voters.** **Choose the voter list…** — the chooser opens in this vote's own folder. For a short
 list, **Type the addresses instead…** takes them one per line, or pasted from an email's To
@@ -150,28 +154,51 @@ on (sending again would give the others a second link): abandon it and begin aga
 mailing's totals are read, never who was sent what.) Each vote's invitation names the vote and
 carries its ballot's reference and the time it was sent, because Qualtrics blocks an email
 identical to one it sent the same person in the last 12 hours: with one fixed text, a second
-vote or a revote to the same faculty the same day was blocked whole. Refresh the count as
-often as you like, and close the ballot.
+vote or a revote to the same faculty the same day was blocked whole. The invitation tells
+each voter that a ballot is cast only when its last page is reached and submitted: one left
+part-way records nothing. Refresh the count as often as you like, and close the ballot.
 Every check and refresh is recorded, so the file shows what was known when.
 
-**5 Result.** Download the ballots — once. The times they were cast are taken out, the file
-is made read-only and its fingerprint recorded. Count them. Only voters' ballots count: a
-preview of the ballot or a test response is left out, and listed. The result appears in the
-window and is written out in full.
+The invitations go out once. The program records that it is about to send them before it
+asks Qualtrics, so if the answer is lost (the network drops, the lid is closed), sending
+again first asks Qualtrics whether it holds the mailing, and takes that one up instead of
+mailing everyone a second link.
 
-**6 Revote.** Only if candidates finish level on all three tests. The revote is a fresh
-ballot between just those candidates, recorded inside this vote's own folder, and runs
-through the same steps from the start. Once the revote is sealed, the program returns to
-the first vote, to be sealed too. There is one revote at most: if it is still tied, its
-result says so, and the chair decides.
+**5 Result.** Download the ballots — once. The file must hold at least as many ballots as
+Qualtrics says it received; if it holds fewer, the download is asked for again, and nothing
+is stored until it does. The times they were cast are taken out, the file is made read-only
+and its fingerprint recorded. Count them. Only voters' ballots count: a preview of the
+ballot or a test response is left out, and listed. The result appears in the window and is
+written out in full. **Below quorum the result is NO DECISION**, whatever the counts show:
+the counts are given for the record only, and the vote is held again.
 
-**7 Record.** Seal it. This first verifies the record in the vote's folder: the log is
-unbroken, the ballots are byte for byte as stored at the download, and counting them again
-gives the result. Only then does it delete the vote from Qualtrics (the survey, with its responses
+**6 Revote.** Only if candidates finish level on all three tests. Every tie is broken,
+wherever it sits: two level for first and two level for third are two revotes, taken one at
+a time. A revote is a fresh ballot between just those candidates, in a fresh random order,
+recorded inside this vote's own folder, and it runs through the same steps from the start.
+It asks for the ranking only: who qualifies was settled by the first vote. The quorum
+applies to it as to the first vote, and below quorum it is held again. Once a revote is
+sealed, the program returns to the first vote. If a revote leaves candidates level again,
+the chair decides their order: **Record the chair's decision…** takes the order, the
+chair's name and the reasons, and puts them in the record.
+
+**7 Record.** Seal it. The first vote can be sealed only when the ranking is complete: every
+revote sealed, and the chair's decision recorded where voting could not separate candidates.
+Sealing first verifies the record in the vote's folder: the log is unbroken, the ballots are
+byte for byte as stored at the download, and counting them again gives the result. It then
+asks Qualtrics once more how many ballots it holds, and stops if that is more than were
+stored. Only then does it delete the vote from Qualtrics (the survey, with its responses
 and invitation records, and the voter list), since Qualtrics holds the only other copy of
-the ballots. It then writes a list of every file with its fingerprint and verifies the whole
-thing again. If the record does not verify, nothing is deleted and nothing sealed. If
-Qualtrics cannot delete the vote, nothing is sealed, and sealing again retries.
+the ballots. Where a revote or the chair settled a position, it then writes the **whole
+vote's result** (`final_result.txt` and `final_result.html`). It gives the final result
+first: every qualifying candidate in order, and what decided each position, one of the three
+tests, a revote, or the chair. Below that it holds every step in full, as each was recorded:
+the first vote's result, each revote's, and the chair's decision. A vote with no tie has all
+of that in its result already. Every result says what was decided before anything else: the
+order, or that there is none and why, or that a revote is needed and between whom. Last, it writes a list of every file with its
+fingerprint and verifies the whole thing again. If the record does not verify, nothing is
+deleted and nothing sealed. If Qualtrics cannot delete the vote, nothing is sealed, and
+sealing again retries.
 
 **When a vote is over** (sealed and verified, or abandoned), the program says where its
 folder is, then clears the window, as when it starts: no vote open, no name, an empty log,
@@ -195,10 +222,26 @@ returns to its first vote instead, as above; the window is cleared once that is 
 
 ### The rule being applied
 
-A candidate qualifies if their Yes votes are more than half the Yes + No votes cast on them.
-Qualifying candidates are then ordered by head-to-head wins (a tie counts ½), then by total
-head-to-head votes, then by Yes votes. Anything still level goes to one revote between those
-candidates, then to the chair.
+The department's Faculty Candidate Voting Procedure (14 December 2026). Where the program
+and that document disagree, it is a defect in one of them.
+
+- **Who qualifies.** A candidate qualifies when more than half of the Yes + No votes cast on
+  them are Yes. Abstentions are not votes. A candidate who does not qualify takes no part in
+  the ordering; if none qualifies, no offer is made.
+- **The order.** Qualifying candidates are ordered by head-to-head wins against each other
+  (a tied pair counts ½ to each), then by total head-to-head votes, then by Yes votes, each
+  test used only to separate candidates the one before left level. A candidate a voter did
+  not rank is below every candidate that voter did rank.
+- **Anything still level** goes to a revote between those candidates, wherever the tie sits.
+  A revote ranks only. Where a revote leaves them level again, the chair decides and
+  explains the reasons in writing.
+- **Quorum** is half the eligible faculty, rounded up, against the ballots received, on a
+  revote as on a first vote. Below quorum the ballot decides nothing.
+- **The end** is a complete ranking of every qualifying candidate, each position recording
+  what decided it.
+
+Not in the program: the separate vote on the proposed rank (APT III.A.1), whose electorate
+differs. It is run as a vote of its own.
 
 ---
 
@@ -213,10 +256,13 @@ Feb 2027 search/            <- the folder the operator nominated
     audit.jsonl         every action, hash-chained
     responses.csv       the ballots as downloaded, without their times; read-only
     result.txt
-    result.html         the written result
+    result.html         the written result of this ballot, the result first
+    final_result.txt
+    final_result.html   the whole vote's result, where a revote or the chair settled a
+                        position: the final result first, then every step in full
     audit_report.html   the log rendered to read, with the verdict on top
     manifest.json       a fingerprint of every file, written when sealed
-    revote-1/           a nested vote of the same shape, if one was needed
+    revote-1/           a nested vote of the same shape, one for each revote held
 ```
 
 Hand someone that folder and they can check the vote without talking to you or to Qualtrics:

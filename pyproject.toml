@@ -12,7 +12,7 @@
 
 [project]
 name = "faculty-vote"
-version = "3.1.0"
+version = "3.2.0"
 description = "Runs an OSU Sociology faculty-candidate ballot in Qualtrics, counts it, and reports the result with an audit trail."
 readme = "README.md"
 authors = [{ name = "Samuel J. Clark", email = "work@samclark.net" }]
@@ -40,7 +40,7 @@ groups = ["build"]
 [tool.setuptools]
 py-modules = ["ballot_app", "votecontrol", "qualtrics", "session", "audit",
               "audit_report", "verify_audit", "config", "tally", "report", "version",
-              "textout", "guide", "keystore"]
+              "textout", "guide", "keystore", "chairbox"]
 
 [build-system]
 requires = ["setuptools>=77"]    # 77 for the SPDX licence expression above

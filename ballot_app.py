@@ -33,6 +33,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter import font as tkfont
 
+import chairbox
 import config
 import guide as guide_mod
 import keystore
@@ -225,6 +226,13 @@ class App:
         root.update_idletasks()
         height = min(root.winfo_reqheight(), root.winfo_screenheight() - 100)
         root.geometry(f"{max(root.winfo_reqwidth(), 940)}x{max(height, 700)}")
+        # Closing the window while a step is talking to Qualtrics could leave it half done.
+        root.protocol("WM_DELETE_WINDOW", self.on_close)
+        if sys.platform == "darwin":
+            try:
+                root.createcommand("tk::mac::Quit", self.on_close)
+            except tk.TclError:
+                pass
         root.after(120, self.drain)
 
     # ------------------------------------------------------------------ helpers
@@ -274,6 +282,18 @@ class App:
         f.pack(fill="x", pady=(6, 4))
         self.strips[tab] = f
         return f
+
+    def on_close(self):
+        """Close the program, unless a step is running: then say so and stay open."""
+        if self.busy:
+            messagebox.showinfo(
+                APP, f"{self.step_name or 'A step'} is still running, and closing now could "
+                     "leave it half done. Wait for it to finish, then close the window. Most "
+                     "steps take seconds; checking that the invitations were sent can take "
+                     "several minutes.")
+            return False
+        self.root.destroy()
+        return True
 
     def say(self, text):
         self.log.insert("end", text.rstrip() + "\n")
@@ -463,14 +483,18 @@ class App:
         self.head(t, "Revote")
         self.body(t, "Only needed when two or more candidates finish level on all three "
                      "tests — head-to-head wins, then total head-to-head votes, then Yes "
-                     "votes. The revote is a fresh ballot between just those candidates, "
-                     "recorded inside this vote's own folder, and it runs through the same "
-                     "steps from the beginning.")
+                     "votes — wherever in the order they sit. The revote is a fresh ballot "
+                     "between just those candidates, asking for the ranking only; it is "
+                     "recorded inside this vote's own folder, and runs through the same "
+                     "steps from the beginning. Candidates a revote still leaves level are "
+                     "placed by the chair, whose decision and written reasons are recorded "
+                     "here.")
         self.revote_lbl = ttk.Label(t, text="", wraplength=860, justify="left")
         self.revote_lbl.pack(anchor="w", pady=(0, 10))
         bar = ttk.Frame(t)
         bar.pack(fill="x")
         self.button(bar, "revote", "Start the revote", self.do_revote, "revote", number=1)
+        self.button(bar, "chair", "Record the chair's decision…", self.do_chair, number=2)
         self.strip(t, "revote")
 
     def build_record(self):
@@ -509,14 +533,17 @@ class App:
             return r.can(step)[0]
         if key in ("choose", "typevoters", "preview"):    # the list, until it is in use
             return r.can("load_voters")[0]
+        if key == "chair":
+            return bool(r.needs_chair())
         if key == "progress":
             return r.state in ("open", "invited")
         if key == "checkdata":
             return r.state in ("downloaded", "counted", "archived")
         if key == "openreport":
             return bool(r.s.meta.get("result"))
-        if key == "openaudit":
-            return os.path.exists(os.path.join(r.folder, "audit_report.html"))
+        if key == "openaudit":      # a sealed record's is written on asking, if missing
+            return r.state == "archived" or os.path.exists(
+                os.path.join(r.folder, "audit_report.html"))
         if key == "abandon":
             return r.can("abandon")[0]
         return True
@@ -553,29 +580,53 @@ class App:
                  (f"\nSurvey: {m['survey_id']}" if m.get("survey_id") else ""))
         if not self.subject.get():
             self.subject.set(f"Faculty vote: {m['title']}")
-        res = m.get("result") or {}
-        if res.get("tied") and m.get("parent"):
-            self.revote_lbl.config(
-                text="Still tied after the revote: " + " and ".join(res["tied"][0]) + ". The "
-                     "procedure allows one revote, so the chair decides. Seal the record.")
-        elif res.get("tied"):
-            self.revote_lbl.config(
-                text="A revote is required between " + " and ".join(res["tied"][0]) +
-                     ". They are level on all three tests.")
-        elif res:
-            self.revote_lbl.config(text="No revote is needed for this vote.")
-        else:
-            self.revote_lbl.config(text="")
+        self.revote_lbl.config(text=self.tie_words())
+
+    def tie_words(self):
+        """What the Revote tab says about candidates left level, for the vote open."""
+        r = self.run
+        res = r.s.meta.get("result") or {}
+        stage = r.tie_stage()
+        both = lambda groups: "; and ".join(" and ".join(g) for g in groups)
+        if stage is None:
+            return ""
+        if res.get("quorum_met") is False and r.s.meta.get("parent"):
+            return ("This revote did not reach quorum, so it decides nothing. Seal its "
+                    "record; the revote is then held again, from the first vote.")
+        if res.get("quorum_met") is False:
+            return ("This ballot did not reach quorum, so it decides nothing and there is no "
+                    "revote. Seal the record; the vote is held again, as a new vote.")
+        if stage == "level":
+            return ("Still level after the revote: " + both(res["tied"]) + ". The chair "
+                    "decides their order. Seal this revote's record; the chair's decision is "
+                    "then recorded in the first vote.")
+        if stage == "start":
+            waiting = [g for g, st, _ in r.s.revote_groups() if st == "open"]
+            return ("A revote is required between " + " and ".join(waiting[0]) + ": they are "
+                    "level on all three tests."
+                    + (f" ({len(waiting) - 1} more level group(s) follow, each with a revote "
+                       f"of its own.)" if len(waiting) > 1 else ""))
+        if stage == "under_way":
+            return ("A revote is under way, in a folder inside this one. Finish it and seal "
+                    "it; then return here.")
+        if stage == "chair":
+            return ("Still level after the revote: " + both(r.needs_chair()) + ". The chair "
+                    "decides their order and explains the reasons in writing. Record the "
+                    "chair's decision here, then seal the record.")
+        if stage == "done":
+            final = r.s.meta.get("final") or r.s.final() or {}
+            return ("Every tie has been decided. The final ranking: "
+                    + ", then ".join(final.get("order") or []) + ".")
+        return "No revote is needed for this vote."
 
     def flow_facts(self):
         """What guide.py needs to know to say where each tab stands."""
         m = self.run.s.meta if self.run else {}
         return {"vote_open": self.run is not None, "connected": self.connected,
                 "done": self.progress()[0], "result": m.get("result"),
-                "revotes": self.run.s.live_revotes() if self.run else [],
+                "tie_stage": self.run.tie_stage() if self.run else None,
                 "voters_chosen": bool(self.voters_path.get().strip()),
-                "abandoned": bool(self.run) and self.run.state == "abandoned",
-                "is_revote": bool(m.get("parent"))}
+                "abandoned": bool(self.run) and self.run.state == "abandoned"}
 
     def refresh_flow(self):
         """Under each tab's buttons, say what is still to do on the tab (a pale coral strip),
@@ -653,7 +704,9 @@ class App:
                 self.q.put((None, then, fn()))
             except (StepError, QualtricsError) as e:
                 self.q.put((str(e), None, None))
-            except Exception:
+            except BaseException:     # noqa: BLE001
+                # Everything, a SystemExit included: an error that escaped here would end
+                # the thread without a word and leave the window waiting for good.
                 self.q.put((traceback.format_exc(), None, None))
         threading.Thread(target=worker, daemon=True).start()
 
@@ -719,11 +772,18 @@ class App:
         self.work("Checking the connection", go, then, needs_run=False)
 
     # -------------------------------------------------------- the kept keys
-    def load_kept_keys(self):
+    def before_the_store_asks(self, doing):
+        """Say why macOS is about to ask for the login password, when it is about to: its
+        own dialog says only which program wants which Keychain item."""
+        if keystore.will_ask():
+            messagebox.showinfo(APP, keystore.why_asked("Faculty Vote", doing))
+
+    def load_kept_keys(self, doing="read"):
         """Fill in the Qualtrics keys kept in the system's store, unless the boxes were
         filled in already (from the environment)."""
         if not keystore.available():
             return
+        self.before_the_store_asks(doing)
         try:
             self.kept = keystore.load()
         except keystore.KeystoreError as e:
@@ -770,6 +830,7 @@ class App:
             self.keep_declined = keys
             self.say("The keys are held in this window only.")
             return
+        self.before_the_store_asks("replace")
         try:
             keystore.save(*keys)
             if keystore.load() != keys:           # read back: kept means kept
@@ -795,6 +856,7 @@ class App:
                      f"this computer, and the boxes are emptied. A vote already open keeps "
                      f"its connection until this window closes."):
             return
+        self.before_the_store_asks("remove")
         try:
             keystore.forget()
         except keystore.KeystoreError as e:
@@ -847,19 +909,61 @@ class App:
         if not d:
             return
         try:
-            self.run = VoteRun.resume(d, self.operator.get(), self.client_id.get(),
-                                      self.secret.get())
+            run = VoteRun.resume(d, self.operator.get(), self.client_id.get(),
+                                 self.secret.get())
+            # A vote whose revote is under way is waiting on it: open the revote.
+            waiting = run.s.open_revotes() if run.state == "counted" else []
+            first = run if waiting else None
+            if waiting:
+                run = VoteRun.resume(os.path.join(run.folder, waiting[-1]),
+                                     self.operator.get(), self.client_id.get(),
+                                     self.secret.get())
         except StepError as e:
             messagebox.showerror(APP, str(e))
             return
+        except (OSError, ValueError, KeyError) as e:
+            messagebox.showerror(APP, "This vote's record could not be read, so it was not "
+                                      f"opened. Nothing in the folder was changed.\n\n{e}")
+            return
+        self.run = run
         self.forget_vote()                    # nothing of another vote carries over
         self.show_result()                    # its result, if it has been counted
+        if first:
+            self.say(f"{first.s.meta['session_id']} has a revote under way, so the revote "
+                     f"was opened: finish it and seal it first.")
         self.say(f"Opened: {self.run.s.meta['session_id']}  ({self.run.state})")
         self.say(self.run.summary())
         self.refresh()
         step = self.run.next_step()[0]            # the tab where the vote is waiting
         tab = guide_mod.tab_for(step) or ("rec" if self.run.state == "archived" else "start")
         self.nb.select(self.tabs[tab])
+
+    def back_to_first_vote(self, run):
+        """After a revote is sealed (or abandoned): open the vote it was for, and go to
+        where that vote now waits. Returns False if that vote is itself already sealed."""
+        self.run = VoteRun.resume(os.path.dirname(run.folder),
+                                  self.operator.get().strip() or run.s.operator_name,
+                                  run.q.client_id, run.q.client_secret,
+                                  base_url=run.q._base_url or None)
+        if self.run.state == "archived":
+            return False
+        self.forget_vote(keep_voters=True)
+        self.show_result()
+        stage = self.run.tie_stage()
+        if stage == "start":
+            self.say("Back to the vote this revote was for. Candidates are still level and "
+                     "need a revote: start it on the Revote tab.")
+            self.nb.select(self.tabs["revote"])
+        elif stage == "chair":
+            self.say("Back to the vote this revote was for. The revote left candidates "
+                     "level: record the chair's decision on the Revote tab, then seal the "
+                     "record.")
+            self.nb.select(self.tabs["revote"])
+        else:
+            self.say("Back to the vote this revote was for: seal it too, here on the Record "
+                     "tab. Its record includes the revote's, and the final ranking.")
+            self.nb.select(self.tabs["rec"])
+        return True
 
     # ------------------------------------------------------ starting from scratch
     def forget_vote(self, keep_voters=False):
@@ -894,7 +998,7 @@ class App:
         self.client_id.set(os.environ.get("QUALTRICS_CLIENT_ID", ""))
         self.secret.set(os.environ.get("QUALTRICS_CLIENT_SECRET", ""))
         self.kept = None
-        self.load_kept_keys()
+        self.load_kept_keys("again")
         self.show_key_status()
         self.log.delete("1.0", "end")
         self.state_lbl.config(text="No step is running.")
@@ -1097,25 +1201,66 @@ class App:
             if self.run.needs_revote():
                 self.say("A revote is needed. Go to the Revote tab.")
                 self.nb.select(self.tabs["revote"])
+            elif (self.run.s.meta.get("result") or {}).get("quorum_met") is False:
+                self.say("Quorum was not met, so this revote decides nothing. Seal its "
+                         "record on the Record tab; the revote is then held again, from the "
+                         "first vote." if self.run.s.meta.get("parent") else
+                         "Quorum was not met, so this ballot decides nothing. Seal the "
+                         "record on the Record tab; the vote is held again, as a new vote.")
             else:
                 self.say("Seal the record on the Record tab when you are finished.")
         self.work("Counting the ballots", self.run.count, then)
 
+    def result_file(self, kind):
+        """The open vote's result as a file of this kind ("txt" or "html"): the whole
+        vote's result where one was written (a revote or the chair settled a position),
+        otherwise the vote's own. None if it has not been counted."""
+        for name in ("final_result", "result"):
+            path = self.run.s.path(f"{name}.{kind}") if self.run else None
+            if path and os.path.exists(path):
+                return path
+        return None
+
     def show_result(self):
         """Put the open vote's result, if it has been counted, in the Result tab's box."""
         self.result_txt.delete("1.0", "end")
-        path = self.run.s.path("result.txt") if self.run else None
-        if path and os.path.exists(path):
+        path = self.result_file("txt")
+        if path:
             with open(path, encoding="utf-8") as fh:
                 self.result_txt.insert("end", fh.read())
 
     def do_open_result(self):
-        self._open(self.run.s.path("result.html") if self.run else None)
+        self._open(self.result_file("html") or (self.run.s.path("result.html")
+                                                if self.run else None))
+
+    def do_chair(self, decision=None):
+        """Record the chair's decision between candidates a revote left level. decision:
+        (order, reasons, chair's name), for the tests; otherwise the dialog asks."""
+        waiting = self.run.needs_chair() if self.run else []
+        if not waiting:
+            messagebox.showinfo(APP, "No decision by the chair is awaited for this vote.")
+            return
+        if decision is None:
+            decision = chairbox.ask(self.root, waiting[0], APP)
+            if not decision:
+                return
+        try:
+            self.run.record_chair_decision(*decision)
+        except StepError as e:
+            messagebox.showerror(APP, str(e))
+            return
+        self.say("The chair's decision is recorded: " + ", then ".join(decision[0])
+                 + f" (decided by {decision[2]}).")
+        self.refresh()
+        if not self.run.needs_chair():
+            self.say("Seal the record on the Record tab: that writes the final ranking.")
+            self.nb.select(self.tabs["rec"])
 
     def do_revote(self):
-        tied = (self.run.s.meta.get("result") or {}).get("tied") or [[]]
-        if not messagebox.askyesno(APP, "Start a revote between "
-                                        + " and ".join(tied[0]) + "?"):
+        waiting = [g for g, st, _ in self.run.s.revote_groups() if st == "open"] or [[]]
+        if not messagebox.askyesno(
+                APP, "Start a revote between " + " and ".join(waiting[0]) + "?\n\nIt asks "
+                     "for the ranking only: who qualifies was settled by this vote."):
             return
 
         def then(child):
@@ -1153,35 +1298,37 @@ class App:
                 self.rec_txt.insert("end", "Deleted from Qualtrics:\n" + "".join(
                     f"  {d}\n" for d in out["deleted"]) + "\n")
             self.rec_txt.insert("end", f"Folder: {self.run.folder}\n")
+            for note in out.get("notes") or []:
+                self.rec_txt.insert("end", f"\n{note}\n")
+                self.say(note.split("\n")[0])
             self.say("Sealed and verified." if out["verified"]
                      else "SEALED, BUT VERIFICATION FAILED — see the Record tab.")
             if not out["verified"]:               # left on screen, to be looked into
                 return
-            if self.run.s.meta.get("parent"):     # a revote: back to the vote it decides
-                run = self.run
-                self.run = VoteRun.resume(os.path.dirname(run.folder),
-                                          self.operator.get().strip() or run.s.operator_name,
-                                          run.q.client_id, run.q.client_secret,
-                                          base_url=run.q._base_url or None)
-                if self.run.state != "archived":
-                    self.forget_vote(keep_voters=True)
-                    self.show_result()
-                    self.say("Back to the vote this revote was for: seal it too, here on the "
-                             "Record tab. Its record includes the revote's.")
-                    self.nb.select(self.tabs["rec"])
-                    return
+            if self.run.s.meta.get("parent") and self.back_to_first_vote(self.run):
+                return                            # a revote: back to the vote it decides
+            final = ("\n\nThe final ranking: " + ", then ".join(out["final"]["order"])
+                     + ". It is written out in final_result.html in the vote's folder: "
+                       "the final result first, then every step in full." if out.get("final")
+                     else "")
             self.vote_over(
                 "The vote is sealed, and its record verified: it has not been altered since "
                 "it was written, and counting the stored ballots again gives the result that "
-                "was reported. Its ballot and voter list are deleted from Qualtrics.",
+                "was reported. Its ballot and voter list are deleted from Qualtrics." + final,
                 sealed=True)
         self.work("Sealing and verifying the record", self.run.archive, then)
 
     def vote_over(self, what, sealed=False):
         """Say where the finished vote's record is, then clear the window of it."""
         folder = self.run.folder
-        readable = ("audit_report.html there is the readable record." if sealed else
-                    "Its log, audit.jsonl, is the record of what happened.")
+        if not sealed:
+            readable = "Its log, audit.jsonl, is the record of what happened."
+        elif os.path.exists(os.path.join(folder, "audit_report.html")):
+            readable = "audit_report.html there is the readable record."
+        else:               # sealed all the same: the readable copy is only a copy
+            readable = ("Its readable copy, audit_report.html, could not be written just "
+                        "now. To write it, open the vote again and choose Open the audit "
+                        "report, on the Record tab.")
         messagebox.showinfo(APP, f"{what}\n\nEverything about this vote is in its folder:\n\n"
                                  f"{folder}\n\n({readable})\n\nThe window is now cleared, as "
                                  f"when the program starts, so nothing of this vote is left in "
@@ -1218,12 +1365,7 @@ class App:
                 self.say("  deleted from Qualtrics: " + line)
             self.say("The vote is abandoned; its folder keeps the record.")
             if m.get("parent"):                   # a revote: back to the vote it decides
-                self.run = VoteRun.resume(os.path.dirname(run.folder),
-                                          self.operator.get().strip() or run.s.operator_name,
-                                          run.q.client_id, run.q.client_secret,
-                                          base_url=run.q._base_url or None)
-                self.say("Back to the vote this revote was for: a new revote can be started.")
-                self.nb.select(self.tabs["revote"])
+                self.back_to_first_vote(run)
             else:
                 self.vote_over("The vote is abandoned, and deleted from Qualtrics"
                                + (": " + "; ".join(done) if done else "") + ". To hold it, "
@@ -1231,7 +1373,7 @@ class App:
         self.work("Abandoning the vote", lambda: run.abandon(reason, confirmed_by="yes"), then)
 
     def do_open_audit(self):
-        self._open(os.path.join(self.run.folder, "audit_report.html") if self.run else None)
+        self._open(self.run.readable_report() if self.run else None)
 
     def do_open_folder(self):
         if self.run:
@@ -1592,8 +1734,11 @@ class NewVoteDialog:
                                      "'Open a vote already under way' instead.")
             return
         names = [v.get().strip() for v in self.cands if v.get().strip()]
-        if len(names) < 2:
-            messagebox.showinfo(APP, "A ballot needs at least two candidates.")
+        if not names:
+            messagebox.showinfo(APP, "A ballot needs at least one candidate.")
+            return
+        if any("|" in n for n in names):
+            messagebox.showinfo(APP, "A candidate's name cannot contain the character | .")
             return
         if len(set(n.lower() for n in names)) != len(names):
             messagebox.showinfo(APP, "Two candidates have the same name.")
@@ -1639,7 +1784,7 @@ def self_test(report_path=None):
                             "detail": f"{type(e).__name__}: {e}"})
 
     step("every module loads", lambda: ", ".join(
-        m.__name__ for m in (config, session_mod, votecontrol)))
+        m.__name__ for m in (config, session_mod, votecontrol, chairbox)))
     step("the window toolkit is present", lambda: f"tkinter {tk.TkVersion}")
 
     def count_a_known_ballot():
@@ -1656,6 +1801,14 @@ def self_test(report_path=None):
         if list(a["order"]) != ["Ana", "Ben"]:
             raise AssertionError(f"counted {a['order']}, expected ['Ana', 'Ben']")
         report_mod.status_line(a)
+        if not report_mod.status_line(a, False, 100).startswith("NO DECISION"):
+            raise AssertionError("below quorum, the result still states a decision")
+        final = report_mod.final_ranking({
+            "order": ["Ana", "Ben"], "tied": [], "qualified": ["Ana", "Ben"],
+            "pairwise": {"Ana|Ben": 9, "Ben|Ana": 4}, "yes": {"Ana": 9, "Ben": 13}})
+        if (final["order"], final["decided_by"], final["complete"]) != (
+                ["Ana", "Ben"], [tally_mod.TESTS[0]], True):
+            raise AssertionError(f"the final ranking came out as {final}")
         return " > ".join(a["order"])
     step("a known ballot counts correctly", count_a_known_ballot)
 
@@ -1695,6 +1848,8 @@ def self_test(report_path=None):
         if not keystore.available() and sys.platform in ("darwin", "win32"):
             raise AssertionError(f"no usable store for the Qualtrics keys ({name}): they "
                                  f"could not be kept on this computer")
+        if keystore.can_look_quietly():           # a Mac; an error here fails this check
+            name += "; the program can tell when macOS is about to ask for the password"
         return name
     step("it can keep the Qualtrics keys in the system's store", can_keep_the_keys)
 

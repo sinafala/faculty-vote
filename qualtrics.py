@@ -38,12 +38,39 @@ request body is how 3.0.1's ranking question failed):
   Qualtrics Community answer: Update Block with LibraryID. Unproven: an API-recorded ballot's
   answer at a carried place (the source's choice number), and the export's label for it.
   tools/live_dry_run.py proves all of these but the voting page; a person's test proves that.
+  Added 15 December 2026 and not yet proven live: the offer question's new wording ("Does
+  <name> meet the basic requirements of the search?"), a ballot with the ranking only (a
+  revote) or with one offer question and no ranking (a vote on one candidate), and List
+  Distributions (invitations_for: GET /distributions?surveyId=…, read only after an attempt
+  to send ended without an answer).
+- 15 December 2026, tools/live_dry_run.py (Sam's run, 20 of 21 steps): everything in the
+  two paragraphs above but the voting page. The ranking as one question per place, each on
+  its own page; the carried choices; the page break; Update Block; an API-recorded
+  ballot's answer at a carried place, and the export's label for it; the new wording; the
+  ranking-only ballot and the one-question ballot; and List Distributions (an empty list).
+- The same run showed what the stand-in had wrong. Asked for a survey it had deleted a
+  second before (GET /survey-definitions/{id}), Qualtrics answers 403 QMST_2.1 "The
+  operation is forbidden", not 404. That is also its answer to a DELETE the account lacks
+  the scope for (7 December). So that answer does not say a survey is gone: survey_gone
+  and contact_list_gone ask Qualtrics for the thing and read its listing as well (GET
+  /surveys and GET /directories/{id}/mailinglists, proven on 14 December by
+  tools/qualtrics_leftovers.py).
+- 15 December 2026, tools/live_dry_run.py again (Sam's run, 22 of 22 steps): what
+  Qualtrics answers about things already deleted, and survey_gone and contact_list_gone
+  themselves. A second DELETE of a survey: 404 QMST_2.2 "The requested resource could not
+  be found". GET /surveys/{id} for a deleted survey: 404 GSI_12 "Survey not found." GET
+  /survey-definitions/{id}: 403 QMST_2.1 again. A deleted contact list: 404
+  GET_MAILING_LIST_NOT_FOUND to GET, 404 DELETE_MAILING_LIST_NOT_FOUND to a second
+  DELETE. So a second try at deleting is answered 404 throughout, which the program takes
+  as "already gone"; the 403 comes only when a deleted survey is asked for by its
+  definition. The stand-in answers each of these as Qualtrics did.
 Where Qualtrics needs a retry (survey indexing lag on export) that is built in, because it
 is not an error, it is how the service behaves.
 
 Standard library only, so the client bundles cleanly on both Mac and Windows.
 """
 import base64
+import contextlib
 import datetime
 import io
 import json
@@ -56,6 +83,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+
+from tally import offer_name
 
 #: macOS's own list of trusted certificate authorities, kept current by system updates.
 MAC_CERTS = "/etc/ssl/cert.pem"
@@ -108,6 +137,8 @@ SCOPES = [
     "write:surveys",
 ]
 
+#: The offer question is read by tally.offer_name, in the procedure's wording and in that of
+#: ballots built before 15 December 2026 (which contain OFFER_MARK).
 OFFER_MARK = "extending an offer to"
 RANK_MARK = "Rank the candidates"           # the ranking's opening words, in either form
 #: The ranking is one question per place: "Your 1st choice", "Your 2nd choice", and so on,
@@ -151,6 +182,19 @@ def ordinal(k):
     return f"{k}{end}"
 
 
+#: What Qualtrics answers when asked to show something that is not there. For a deleted
+#: survey's definition it is 403; for a deleted contact list, 404 (both seen live, 15
+#: December 2026). 400 and 410 are allowed for, and have not been seen.
+ABSENT = (400, 403, 404, 410)
+
+
+def _made(error, key):
+    """The id of what Qualtrics made in a call whose answer could not be logged (the error
+    Qualtrics.call raised carries the answer), or None."""
+    answer = getattr(error, "answer", None)
+    return answer.get(key) if isinstance(answer, dict) else None
+
+
 class QualtricsError(Exception):
     """A call failed. The message is written for the person running the vote."""
 
@@ -183,6 +227,9 @@ def friendly(status, payload):
         "AUTH_13.0":
             "The token does not carry the scope this call needs. The administrator sets scopes "
             "on the API client.",
+        "QMST_2.1":
+            "Qualtrics gives this answer when the account is not allowed to do this to the "
+            "survey, and also when the survey has been deleted.",
     }
     text = f"HTTP {status}"
     if code:
@@ -306,7 +353,14 @@ class Qualtrics:
                          response={"bytes": len(blob)})
             return blob
         payload = json.loads(blob or b"{}")
-        self._record(method, path, status, request=body, response=payload)
+        try:
+            self._record(method, path, status, request=body, response=payload)
+        except OSError as e:
+            # Qualtrics did what was asked, and the log could not be written. The error
+            # carries the answer, so a caller that made something can undo it (see _made)
+            # rather than leave in Qualtrics what no record knows of.
+            e.answer = payload.get("result", payload)
+            raise
         return payload.get("result", payload)
 
     def retrying(self, method, path, body=None, raw=False, waits=(0, 4, 8, 15), on=("RTE_3",)):
@@ -345,7 +399,7 @@ class Qualtrics:
     def offer_question(name, tag):
         """Yes / No / Abstain on one candidate. A response is required."""
         return {
-            "QuestionText": f"Do you support extending an offer to {name}?",
+            "QuestionText": f"Does {name} meet the basic requirements of the search?",
             "DataExportTag": tag,
             "QuestionType": "MC",
             "Selector": "SAVR",
@@ -415,26 +469,40 @@ class Qualtrics:
         "BackButton": "true",
     }
 
-    def create_ballot(self, title, names):
-        """Create the survey, add the questions, apply the security settings."""
+    def create_ballot(self, title, names, offer=True):
+        """Create the survey, add the questions, apply the security settings. The candidates
+        appear in the order given (the caller sets a random one for each vote).
+
+        offer: ask the Yes/No/Abstain question about each candidate, all on the first page.
+        A revote does not: it ranks only. The ranking, a page per place, is asked whenever
+        there are two candidates or more; a vote on one candidate has nothing to rank."""
         names = [n.strip() for n in names if n and n.strip()]
-        if len(names) < 2:
-            raise QualtricsError("A ballot needs at least two candidates.")
+        if not names:
+            raise QualtricsError("A ballot needs at least one candidate.")
+        if len(names) < 2 and not offer:
+            raise QualtricsError("A revote needs at least two candidates.")
         if any(n.lower() == NO_ONE.lower() for n in names):
             raise QualtricsError(f"A candidate cannot be called {NO_ONE!r}: it is the "
                                  f"ranking's choice for an empty place.")
-        r = self.call("POST", "/survey-definitions",
-                      {"SurveyName": title, "Language": "EN", "ProjectCategory": "CORE"})
+        try:
+            r = self.call("POST", "/survey-definitions",
+                          {"SurveyName": title, "Language": "EN", "ProjectCategory": "CORE"})
+        except OSError as e:               # made, and the log could not record it: undo it
+            made = _made(e, "SurveyID")
+            if made:
+                with contextlib.suppress(QualtricsError, OSError):
+                    self.delete_survey(made)
+            raise
         sid, block = r["SurveyID"], r["DefaultBlockID"]
         add = f"/survey-definitions/{sid}/questions?blockId={block}"
         try:
             offers = [self.call("POST", add, self.offer_question(n, f"OFFER{i + 1}"))
-                      ["QuestionID"] for i, n in enumerate(names)]
+                      ["QuestionID"] for i, n in enumerate(names)] if offer else []
             places = []
-            for k in range(1, len(names) + 1):
+            for k in range(1, len(names) + 1 if len(names) > 1 else 1):
                 q = self.place_question(k, names, before=places[-1] if places else None)
                 places.append(self.call("POST", add, q)["QuestionID"])
-            self.set_pages(sid, block, [offers] + [[p] for p in places])
+            self.set_pages(sid, block, ([offers] if offers else []) + [[p] for p in places])
             self.apply_security(sid)
         except Exception:
             # A ballot only part built is of no use, and the vote's record never learns its
@@ -478,8 +546,12 @@ class Qualtrics:
         return self.call("GET", f"/survey-definitions/{sid}/options")
 
     # ------------------------------------------------------------- preflight
-    def preflight(self, sid, expected_names=None):
-        """Check the built survey against every requirement. Returns (passed, checks)."""
+    def preflight(self, sid, expected_names=None, offer=True):
+        """Check the built survey against every requirement. Returns (passed, checks).
+
+        offer: the ballot should ask the Yes/No/Abstain questions (a first vote). A revote's
+        should not: it ranks only, among expected_names. A ballot on one candidate should
+        have no ranking."""
         d = self.call("GET", f"/survey-definitions/{sid}")
         o = d.get("SurveyOptions") or self.call("GET", f"/survey-definitions/{sid}/options")
         qs = d.get("Questions", {}) or {}
@@ -505,15 +577,21 @@ class Qualtrics:
         for qid, q in qs.items():
             text = (q.get("QuestionText") or "").strip()
             place = PLACE_RE.search(text)
-            if q.get("QuestionType") == "MC" and OFFER_MARK in text:
-                offers.append((qid, q, text.split(OFFER_MARK, 1)[1].strip().rstrip("?").strip()))
+            if q.get("QuestionType") == "MC" and offer_name(text):
+                offers.append((qid, q, offer_name(text)))
             elif q.get("QuestionType") == "MC" and place:
                 places.append((int(place.group(1)), qid, q))
             elif q.get("QuestionType") == "RO":
                 dragged.append(qid)
 
-        add(len(offers) >= 2, f"There is a Yes/No/Abstain question for each candidate ({len(offers)})",
-            "every candidate needs one")
+        if offer:
+            add(len(offers) >= 1,
+                f"There is a Yes/No/Abstain question for each candidate ({len(offers)})",
+                "every candidate needs one")
+        else:
+            add(not offers, "The revote asks for the ranking only: it has no Yes/No questions",
+                f"{len(offers)} found" if offers else "who qualifies was settled by the first "
+                                                      "vote")
         for qid, q, name in offers:
             v = ((q.get("Validation") or {}).get("Settings") or {})
             add(str(v.get("ForceResponse", "")).upper() == "ON",
@@ -523,8 +601,20 @@ class Qualtrics:
             add(ch == ["yes", "no", "abstain"],
                 f"The question about {name} offers Yes, No and Abstain", f"{qid}: {ch}")
 
-        names = [n for _, _, n in offers]
+        names = ([n for _, _, n in offers] if offer
+                 else [str(n).strip() for n in expected_names or []])
         places.sort(key=lambda p: p[0])
+        if len(names) == 1 and offer:
+            # One candidate: Part A only. There is nothing to rank.
+            add(not places and not dragged,
+                "With one candidate there is nothing to rank: the ballot has no ranking",
+                f"{len(places) + len(dragged)} ranking question(s) found"
+                if places or dragged else "")
+            if expected_names:
+                want = sorted(str(n).strip() for n in expected_names)
+                add(names == want, "The candidate matches the one entered for this vote",
+                    f"{names} against {want}")
+            return all(c["ok"] for c in checks), checks
         add([k for k, _, _ in places] == list(range(1, len(names) + 1)),
             f"The ranking has a question for each place, 1st to {ordinal(max(len(names), 1))}",
             f"{len(places)} found for {len(names)} candidates")
@@ -554,13 +644,14 @@ class Qualtrics:
         page = pages_of(d)
         at = [page.get(qid) for _, qid, _ in places]
         before = [page.get(qid) for qid, _, _ in offers]
-        add(places and None not in at + before and max(before, default=-1) < at[0],
-            "The Yes/No questions come first, and the ranking starts on a new page", "")
+        if offer:
+            add(places and None not in at + before and max(before, default=-1) < at[0],
+                "The Yes/No questions come first, and the ranking starts on a new page", "")
         add(places and None not in at and all(a < b for a, b in zip(at, at[1:])),
             "Each place in the ranking has a page of its own, in order",
             "a place sharing a page could still offer a candidate already chosen")
 
-        if expected_names:
+        if expected_names and offer:
             found = sorted(n for _, _, n in offers)
             want = sorted(str(n).strip() for n in expected_names)
             add(found == want, "The candidates match the ones entered for this vote",
@@ -583,8 +674,15 @@ class Qualtrics:
         return elements[0]["directoryId"], elements[0].get("name", "")
 
     def create_contact_list(self, directory_id, name):
-        r = self.call("POST", f"/directories/{directory_id}/mailinglists",
-                      {"name": name, "ownerId": self.library_id})
+        try:
+            r = self.call("POST", f"/directories/{directory_id}/mailinglists",
+                          {"name": name, "ownerId": self.library_id})
+        except OSError as e:               # made, and the log could not record it: undo it
+            made = _made(e, "id")
+            if made:
+                with contextlib.suppress(QualtricsError, OSError):
+                    self.delete_contact_list(directory_id, made)
+            raise
         return r["id"]
 
     def add_contacts(self, directory_id, list_id, people):
@@ -637,6 +735,24 @@ class Qualtrics:
             "surveyLink": {"surveyId": sid, "type": "Individual"},
             "sendDate": _utc_stamp()})
         return dist["id"]
+
+    def invitations_for(self, sid):
+        """The mailings Qualtrics holds for this ballot (its List Distributions call), as
+        [{"id", "mailing_list", "type", "sent_at"}]: which exist, never who was sent what.
+        Used when an attempt to send the invitations ended without an answer, to learn
+        whether Qualtrics took it before anything is sent again."""
+        out, path = [], f"/distributions?surveyId={urllib.parse.quote(sid)}"
+        for _ in range(20):
+            page = self.call("GET", path)
+            for d in (page.get("elements") or []) if isinstance(page, dict) else []:
+                out.append({"id": d.get("id"),
+                            "mailing_list": (d.get("recipients") or {}).get("mailingListId"),
+                            "type": d.get("requestType"), "sent_at": d.get("sendDate")})
+            nxt = page.get("nextPage") if isinstance(page, dict) else None
+            if not nxt:
+                break
+            path = nxt
+        return out
 
     #: The totals Qualtrics reports for a mailing that say whether it went out.
     MAIL_TOTALS = ("sent", "failed", "bounced", "blocked", "skipped", "complaints")
@@ -692,6 +808,45 @@ class Qualtrics:
     # ----------------------------------------------------------------- tidying
     def delete_survey(self, sid):
         return self.call("DELETE", f"/survey-definitions/{sid}")
+
+    def listing(self, path):
+        """Every element of a paged Qualtrics listing."""
+        out = []
+        while path:
+            r = self.call("GET", path)
+            r = r if isinstance(r, dict) else {}
+            out += r.get("elements") or []
+            path = r.get("nextPage")
+        return out
+
+    def _shown(self, path):
+        """Does Qualtrics show the thing at this path? False when it answers as it does for
+        something that is not there; any other failure is raised."""
+        try:
+            self.call("GET", path)
+        except QualtricsError as e:
+            if e.status in ABSENT:
+                return False
+            raise
+        return True
+
+    def survey_gone(self, sid):
+        """Is this survey gone from Qualtrics? True only when Qualtrics both will not show
+        it and leaves it out of the list of the surveys the account holds.
+
+        Neither answer is enough alone. Asked to show a deleted survey, Qualtrics answers
+        403 "forbidden", which is also what an account without the right is told; and a
+        survey made a moment ago may not be in the list yet. A survey the account holds is
+        shown when asked for, whatever else the account may not do to it. Raises
+        QualtricsError if Qualtrics cannot be asked."""
+        return (not self._shown(f"/survey-definitions/{sid}")
+                and all(s.get("id") != sid for s in self.listing("/surveys")))
+
+    def contact_list_gone(self, directory_id, list_id):
+        """Is this contact list gone from Qualtrics? Decided as survey_gone decides."""
+        lists = f"/directories/{directory_id}/mailinglists"
+        return (not self._shown(f"{lists}/{list_id}")
+                and all(m.get("mailingListId") != list_id for m in self.listing(lists)))
 
     def submit_test_ballot(self, sid, values):
         """Record a ballot through the API. For tools/live_dry_run.py only: in a real vote the

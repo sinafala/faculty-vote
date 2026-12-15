@@ -141,21 +141,29 @@ GUIDES = (
              step="count", points_to="count"),
         Step("Read the result",
              "Open the written result gives the version to circulate. If it says a revote is "
-             "needed, the Revote tab is next; otherwise the Record tab.",
+             "needed, the Revote tab is next; otherwise the Record tab. Below quorum the "
+             "ballot decides nothing: seal the record, and hold the vote again.",
              points_to="openreport"),
     )),
     TabGuide("revote", "Revote", (
         Step("Only if the result asks for one",
-             "A revote is needed only when candidates are level on all three tests. The "
-             "Result tab says so when it happens. There is one revote at most: if the "
-             "revote is still tied, the chair decides.", before=True),
+             "A revote is needed when candidates finish level on all three tests, wherever "
+             "in the order they sit. The Result tab says so when it happens. Each level "
+             "group has a revote of its own, which asks for the ranking only. Candidates a "
+             "revote still leaves level are placed by the chair.", before=True),
         Step("Start the revote",
-             "Click Start the revote. It is a new ballot between the tied candidates, kept "
-             "inside this vote's folder.", step="revote", points_to="revote"),
+             "Click Start the revote. It is a new ballot between the level candidates, kept "
+             "inside this vote's folder. If two groups are level, their revotes are run one "
+             "after the other.", step="revote", points_to="revote"),
         Step("Run it like the first",
              "Go through the Build, Voters, Run, Result and Record tabs again for the revote, "
              "and seal it. The same voter list can be used. The program then returns to the "
-             "first vote: seal that too."),
+             "first vote."),
+        Step("Record the chair's decision, if needed",
+             "If a revote leaves candidates level, the chair decides their order and explains "
+             "the reasons in writing. Click Record the chair's decision, put the candidates "
+             "in the chair's order, and enter the chair's name and reasons. Then seal the "
+             "first vote on the Record tab.", points_to="chair"),
     )),
     TabGuide("rec", "Record", (
         Step("Seal and verify the record",
@@ -177,29 +185,31 @@ NEW_VOTE = (
     Step("Folder", "A new folder for this vote (empty, or holding only its voter list), "
                    "somewhere that is backed up. Everything about the vote is kept there."),
     Step("Name", "What the vote is called. Voters see it in the email's subject."),
-    Step("Candidates", "One per line, as they should appear on the ballot: two to six."),
+    Step("Candidates", "One per line, as they should appear on the ballot: up to six. The "
+                       "ballot lists them in a random order, set for each vote. With one "
+                       "candidate there is no ranking."),
     Step("How many may vote", "The number of eligible faculty; the quorum is worked out from "
                               "it. It should match the voter list."),
 )
 
 #: The Quick Guide's last section.
 GOOD_TO_KNOW = (
-    ("Each tab's tasks are numbered buttons: light coral until done, light yellow once "
-     "done. A task that cannot be taken again is then switched off; the voter list can be "
-     "corrected until the ballot opens. When a tab's tasks are complete, the program moves "
-     "to the next tab."),
-    ("Everything is written to the vote's folder as it happens. To carry on another day, or "
-     "on another computer, use Open a vote already under way… on the Start tab."),
+    ("Each tab's tasks are numbered buttons: coral until done, yellow once done. A task "
+     "that cannot be taken again is then switched off; the voter list can be corrected "
+     "until the ballot opens. When a tab's tasks are complete, the program moves on."),
+    ("Everything is written to the vote's folder as it happens. To carry on later, or on "
+     "another computer, use Open a vote already under way… on the Start tab."),
     ("If anything goes wrong, the box at the bottom of the window says what, and Copy "
      "copies it."),
-    ("In the program, the guide at the top of each tab explains each step in turn, and "
-     "opens by itself. Hide the guide hides it on every tab; Show the guide, at the bottom "
-     "of the window, brings it back."),
+    ("In the program, the guide at the top of each tab explains each step, and opens by "
+     "itself. Hide the guide hides it; Show the guide, at the bottom of the window, brings "
+     "it back."),
 )
 
 BY_TAB = {g.tab: g for g in GUIDES}
 #: The tab where each session step is taken.
 TAB_OF_STEP = {s.step: g.tab for g in GUIDES for s in g.steps if s.step}
+TAB_OF_STEP["chair"] = "revote"        # votecontrol.CHAIR: the chair's decision is awaited
 
 
 # --------------------------------------------------------------- each tab's tasks
@@ -216,16 +226,24 @@ STEP_OF_BUTTON = {"build": "build", "preflight": "preflight", "loadvoters": "loa
                   "download": "download", "count": "count", "archive": "archive"}
 #: How a task is named in "Still to do", where the button's own words would not do.
 TASK_NAME = {"new": "Begin a new vote, or open one already under way",
+             "chair": "Record the chair's decision",
              "choose": "Choose the voter list, or type it",
              "checksent": "Check the invitations were sent"}
 AFTER = {"start": "build", "build": "voters", "voters": "run", "run": "result"}
 
 
-def button_state(key, vote_open, connected, done, result=None, revotes=(),
-                 voters_chosen=False, abandoned=False, is_revote=False):
+#: Where a counted vote stands with candidates left level (votecontrol.VoteRun.tie_stage):
+#: None, not counted yet; "none", nothing to revote; "start", a level group needs its
+#: revote started; "under_way", a revote is running; "level", this vote is a revote and left
+#: its candidates level; "chair", the chair's decision is awaited; "done", every tie decided.
+TIE_STAGES = (None, "none", "start", "under_way", "level", "chair", "done")
+
+
+def button_state(key, vote_open, connected, done, result=None, tie_stage=None,
+                 voters_chosen=False, abandoned=False):
     """'todo', 'done' or 'idle' for one of the window's buttons: is its task still to do,
-    done, or not a task at present? Optional buttons are always 'idle'. revotes: those not
-    abandoned. is_revote: the vote open is itself the revote, which has none of its own."""
+    done, or not a task at present? Optional buttons are always 'idle'. tie_stage: one of
+    TIE_STAGES."""
     if key == "check":
         return "done" if connected else "todo"
     if key in ("new", "open"):
@@ -233,9 +251,10 @@ def button_state(key, vote_open, connected, done, result=None, revotes=(),
     if key == "choose":
         return "done" if voters_chosen or "load_voters" in done else "todo"
     if key == "revote":
-        if is_revote or not (result and result.get("tied")):
-            return "idle"                             # nothing is tied: no revote to start
-        return "done" if revotes else "todo"
+        return {"start": "todo", "under_way": "done", "chair": "done",
+                "done": "done"}.get(tie_stage, "idle")
+    if key == "chair":
+        return "todo" if tie_stage == "chair" else "idle"
     if key == "checksent" and "close" in done:
         return "done"                     # closed (a vote from before the check, or a dry run)
     if key in STEP_OF_BUTTON:
@@ -243,8 +262,8 @@ def button_state(key, vote_open, connected, done, result=None, revotes=(),
     return "idle"
 
 
-def tab_status(tab, vote_open, connected, done, result=None, revotes=(),
-               voters_chosen=False, abandoned=False, is_revote=False):
+def tab_status(tab, vote_open, connected, done, result=None, tie_stage=None,
+               voters_chosen=False, abandoned=False):
     """Where a tab stands, for the strip under its buttons:
 
     {"state": "todo" | "done" | "idle", "todo": the buttons still to click, "next": the tab
@@ -258,28 +277,42 @@ def tab_status(tab, vote_open, connected, done, result=None, revotes=(),
         return out("idle", "Begin or open a vote on the Start tab first.")
     if tab != "start" and abandoned:
         return out("idle", "This vote was abandoned. Begin it again on the Start tab.")
-    tied = bool(result and result.get("tied")) and not is_revote
     if tab == "revote":
-        if not result:
+        if not result or tie_stage is None:
             return out("idle", "Nothing to do here unless the result calls for a revote.")
-        if is_revote and result.get("tied"):
-            return out("done", "Still tied after the revote. The procedure allows one revote, "
-                               "so the chair decides: seal the record.", nxt="rec")
-        if not tied:
-            return out("done", "No revote is needed for this vote.", nxt="rec")
-        if not revotes:
+        if result.get("quorum_met") is False and result.get("ranking_only"):
+            return out("done", "This revote did not reach quorum, so it decides nothing. "
+                               "Seal its record; the revote is then held again, from the "
+                               "first vote.", nxt="rec")
+        if result.get("quorum_met") is False:
+            return out("done", "This ballot did not reach quorum, so it decides nothing and "
+                               "there is no revote. Seal the record; the vote is held again.",
+                       nxt="rec")
+        if tie_stage == "level":
+            return out("done", "Still level after the revote, so the chair decides their "
+                               "order. Seal this revote's record; the chair's decision is "
+                               "recorded in the first vote.", nxt="rec")
+        if tie_stage == "start":
             return out("todo", "Still to do on this tab:", todo=["revote"])
-        return out("done", "The revote has been started. It is a vote of its own, in a folder "
-                           "inside this one.", nxt="rec")
+        if tie_stage == "under_way":
+            return out("idle", "A revote is under way. It is a vote of its own, in a folder "
+                               "inside this one: finish it and seal it.")
+        if tie_stage == "chair":
+            return out("todo", "Still to do on this tab:", todo=["chair"])
+        if tie_stage == "done":
+            return out("done", "Every tie has been decided. Seal the record, which writes "
+                               "the final ranking.", nxt="rec")
+        return out("done", "No revote is needed for this vote.", nxt="rec")
     todo = [k for k in REQUIRED[tab]
-            if button_state(k, vote_open, connected, done, result, revotes, voters_chosen,
-                            abandoned, is_revote) != "done"]
+            if button_state(k, vote_open, connected, done, result, tie_stage, voters_chosen,
+                            abandoned) != "done"]
     if todo:
         return out("todo", "Still to do on this tab:", todo=todo)
     if tab == "rec":
         return out("done", "The vote is finished: its record is sealed, and the vote has "
                            "been deleted from Qualtrics.")
-    nxt = ("revote" if tied else "rec") if tab == "result" else AFTER[tab]
+    waiting = tie_stage in ("start", "under_way", "chair")
+    nxt = ("revote" if waiting else "rec") if tab == "result" else AFTER[tab]
     return out("done", "Tab tasks complete.", nxt=nxt)
 
 
@@ -343,8 +376,8 @@ live.</p>
     out.append("</ul>\n<h2>On the day, tab by tab</h2>\n<ol>")
     for n, g in enumerate(GUIDES, start=1):
         steps = [s.title for s in g.steps if not s.before]
-        extra = (" <i>(only if the result asks for one; one revote at most, then the chair "
-                 "decides)</i>" if g.tab == "revote" else "")
+        extra = (" <i>(only after a tie: a revote per level group, then the chair)</i>"
+                 if g.tab == "revote" else "")
         out.append(f'<li><span class="tab">{e(g.name)}:</span> '
                    f'{e(" · ".join(steps))}.{extra}</li>')
     out.append("</ol>\n<h2>Good to know</h2>\n<ul>")

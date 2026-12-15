@@ -8,10 +8,13 @@ Seven independent checks:
 
   1  the audit chain is unbroken — nothing edited, removed or reordered since it was written
   2  the steps were taken in a legal order, and none was skipped
-  3  session.json agrees with the state changes recorded in the log
+  3  session.json agrees with the log: the step reached, the candidates, the electorate,
+     the result and the chair's decisions
   4  responses.csv is byte-for-byte what was logged when it was downloaded
   5  counting the stored ballots again, from scratch, gives the answer that was reported
-  6  if the record was sealed, every file still matches its manifest checksum
+     (and, after a revote, the final ranking follows from the counts and the chair's decision)
+  6  if the record was sealed, its manifest is the one the log recorded, and every file
+     still matches its checksum
   7  every entry names the person who took it, and the names follow the recorded handovers
 
 Check 5 is the one that matters most. The chain proves the record has not been altered;
@@ -98,16 +101,63 @@ def verify_session(folder, depth=0, collected=None):
             f"{len(states)} transitions, ending at {cur!r}" if legal else why)
 
     # --------------------------------------------- 3. session.json vs the log
+    # The log is the record; session.json is the program's working copy of where it stands.
+    # Everything a reader takes from session.json is checked against the log here.
     meta_path = os.path.join(folder, "session.json")
     meta = {}
+    made = next((e["data"] for e in entries if e.get("kind") == "session"
+                 and "candidates" in (e.get("data") or {})), {})
+    counted = [e for e in entries if e.get("kind") == "count"]
+    chair = [{k: e["data"].get(k) for k in ("at", "candidates", "order", "reasons", "chair")}
+             for e in entries if e.get("kind") == "chair"]
+    finals = [e for e in entries if e.get("kind") == "final"]
+    # The revotes this vote began, by the log: each is a folder inside this one.
+    begun = [e["data"]["child"] for e in entries
+             if e.get("kind") == "action" and (e.get("data") or {}).get("child")
+             and str(e.get("summary", "")).startswith("revote started")]
     if not os.path.exists(meta_path):
         rep.add(FAIL, "3. session.json agrees with the log", "session.json is missing")
     else:
-        meta = json.load(open(meta_path, encoding="utf-8"))
-        same = meta.get("state") == cur
-        rep.add(PASS if same else FAIL, "3. session.json agrees with the log",
-                f"both at {cur!r}" if same else
-                f"session.json says {meta.get('state')!r}, the log ends at {cur!r}")
+        try:
+            meta = json.load(open(meta_path, encoding="utf-8"))
+        except ValueError:
+            meta = {}
+        differs = []
+        if meta.get("state") != cur:
+            differs.append(f"session.json says {meta.get('state')!r}, the log ends at {cur!r}")
+        for k in ("candidates", "eligible", "quorum", "ballot_parts"):
+            if k in made and meta.get(k) != made[k]:
+                differs.append(f"{k} is {meta.get(k)!r} in session.json, {made[k]!r} in the "
+                               f"log")
+        if counted and audit.redact(meta.get("result")) != counted[-1]["data"].get("result"):
+            differs.append("the result in session.json is not the one the log records")
+        if not counted and meta.get("result"):
+            differs.append("session.json holds a result, but the log records no count")
+        if audit.redact(meta.get("chair_decisions") or []) != chair:
+            differs.append("the chair's decisions in session.json are not those the log "
+                           "records")
+        # A sealing that was begun and stopped may have logged the ranking and not saved
+        # it; sealing again writes both. A sealed record must hold the one the log records.
+        if finals and (meta.get("final") is not None or cur == "archived") \
+                and audit.redact(meta.get("final")) != finals[-1]["data"].get("final"):
+            differs.append("the final ranking in session.json is not the one the log records")
+        if not finals and meta.get("final"):
+            differs.append("session.json holds a final ranking, but the log records none")
+        if list(meta.get("revotes") or []) != begun:
+            differs.append(f"session.json lists the revotes {list(meta.get('revotes') or [])}"
+                           f", the log records {begun}")
+        gone = [c for c in begun
+                if not os.path.exists(os.path.join(folder, c, "session.json"))]
+        if gone:
+            differs.append("the record of " + ", ".join(gone) + " is missing from this "
+                           "folder")
+        rep.add(PASS if not differs else FAIL, "3. session.json agrees with the log",
+                f"both at {cur!r}" if not differs else "; ".join(differs))
+    # What kind of ballot this was, from the log (a record from before 3.2.0 does not say,
+    # and its revote was counted like a first vote).
+    rank_only = list(made.get("ballot_parts") or []) == [session_mod.RANKING]
+    is_revote = bool(made["parent"] if "parent" in made else meta.get("parent"))
+    eligible = made.get("eligible", meta.get("eligible"))
 
     # ------------------------------------------- 4. responses file unchanged
     resp = os.path.join(folder, "responses.csv")
@@ -128,7 +178,7 @@ def verify_session(folder, depth=0, collected=None):
                 f"CHANGED — logged {want[:16]}…, file is now {got[:16]}…")
 
     # ------------------------------------- 5. recount the stored ballots
-    counted = [e for e in entries if e.get("kind") == "count"]
+    recounted = None
     if not counted:
         rep.add(WARN, "5. recount matches the reported result", "this vote was never counted")
     elif not os.path.exists(resp):
@@ -136,24 +186,43 @@ def verify_session(folder, depth=0, collected=None):
                 "cannot recount: responses.csv is missing")
     else:
         claimed = counted[-1]["data"]["result"]
-        names, rows = tally.read_qualtrics(open(resp, encoding="utf-8-sig"), quiet=True)
-        a = tally.analyze(names, rows)
+        try:
+            with open(resp, encoding="utf-8-sig", newline="") as fh:
+                names, rows = tally.read_qualtrics(
+                    fh, quiet=True, names=made.get("candidates") if rank_only else None)
+            a = tally.analyze(names, rows, rank_only=rank_only)
+        except tally.CountError as e:
+            a = None
+            rep.add(FAIL, "5. recount matches the reported result", f"cannot recount: {e}")
+    if counted and os.path.exists(resp) and a is not None:
         fresh = {
             "order": list(a["order"]),
             "qualified": list(a["qualified"]),
             "yes": {k: int(v) for k, v in a["yes"].items()},
             "no": {k: int(v) for k, v in a["no"].items()},
+            "pairwise": {f"{x}|{y}": int(v) for (x, y), v in a["pairwise"].items()},
             "ballots": int(a["ballots"]),
             "tied": [list(g) for g in a["tied"]],
-            "status": report.status_line(a, revote=bool(meta.get("parent"))),
+            "status": report.status_line(a, revote=is_revote, eligible=eligible),
         }
+        if "quorum_met" in claimed:
+            fresh["quorum_met"] = report.quorum_met(a["ballots"], eligible)
         diffs = [k for k in fresh if claimed.get(k) != fresh[k]]
-        if diffs == ["status"] and meta.get("parent") \
-                and claimed.get("status") == report.status_line(a):
-            diffs = []      # a revote counted before 3.1.0, which worded a tie as before
+        old_wording = False
+        if diffs == ["status"] and "quorum_met" not in claimed and claimed.get("status") in (
+                report.status_line_3_1(a, is_revote), report.status_line_3_1(a)):
+            diffs, old_wording = [], True      # counted before 3.2.0, which worded it so
+        if diffs == ["status"] and len(fresh["qualified"]) == 1 \
+                and claimed.get("status") == "Order decided; no revote needed.":
+            diffs, old_wording = [], True      # a sole qualifier, as first worded in 3.2.0
         if not diffs:
+            recounted = claimed
+            short = not report.quorum_met(a["ballots"], eligible)
             rep.add(PASS, "5. recount matches the reported result",
-                    " > ".join(fresh["order"]) or "no candidate qualified")
+                    ("below quorum: the ballot decided nothing" if short
+                     else tally.order_text(fresh["order"], fresh["tied"])
+                     or "no candidate qualified")
+                    + (" (worded as an earlier version worded it)" if old_wording else ""))
         else:
             rep.add(FAIL, "5. recount matches the reported result",
                     "differs on: " + ", ".join(diffs))
@@ -161,21 +230,76 @@ def verify_session(folder, depth=0, collected=None):
                 print(f"{ind}       {k}: reported {claimed.get(k)!r}")
                 print(f"{ind}       {' ' * len(k)}  recount  {fresh[k]!r}")
 
+    # The final ranking, where a revote or the chair placed candidates the count left level:
+    # worked out again from this vote's counted result, each revote's own log, and the
+    # chair's decisions in this log.
+    finals = [e for e in entries if e.get("kind") == "final"]
+    if finals:
+        settled = {}
+        for child in [e["data"].get("child") for e in entries if e.get("kind") == "action"
+                      and e.get("summary", "").startswith("revote started")]:
+            clog = os.path.join(folder, child or "", "audit.jsonl")
+            try:
+                ce = audit.AuditLog(clog).entries() if os.path.exists(clog) else []
+            except ValueError:
+                ce = []
+            cmade = next((e["data"] for e in ce if e.get("kind") == "session"
+                          and "candidates" in (e.get("data") or {})), {})
+            cstates = [e["data"].get("to") for e in ce if e.get("kind") == "state"]
+            ccount = [e for e in ce if e.get("kind") == "count"]
+            if cstates and cstates[-1] == "archived" and ccount:
+                cres = ccount[-1]["data"].get("result") or {}
+                if cres.get("quorum_met") is not False:
+                    settled[frozenset(cmade.get("candidates") or [])] = cres
+        want = report.final_ranking(recounted or {}, settled, chair) if recounted else None
+        same = want is not None and want == finals[-1]["data"].get("final")
+        rep.add(PASS if same else FAIL, "5. the final ranking follows from the counts",
+                ", then ".join(want["order"]) if same else
+                "the final ranking recorded is not the one the counts, the revotes and the "
+                "chair's decisions give")
+
     # ------------------------------------------------- 6. manifest checksums
     man_path = os.path.join(folder, "manifest.json")
-    if not os.path.exists(man_path):
-        rep.add(WARN, "6. sealed record matches its manifest", "this record was not sealed")
+    sealed = [e for e in entries if e.get("kind") == "archive"]
+    if sealed and cur != "archived":
+        # The log records a sealing, and no step to "archived" after it: the program
+        # stopped, or could not write a file, part-way. Sealing again does it all again.
+        rep.add(WARN, "6. sealed record matches its manifest",
+                "sealing was begun and did not finish: seal the record again")
+    elif not os.path.exists(man_path):
+        if sealed or cur == "archived":
+            rep.add(FAIL, "6. sealed record matches its manifest",
+                    "the record was sealed, but manifest.json is missing")
+        else:
+            rep.add(WARN, "6. sealed record matches its manifest", "this record was not sealed")
+    elif not sealed:
+        rep.add(FAIL, "6. sealed record matches its manifest",
+                "manifest.json is here, but the log records no sealing")
     else:
-        man = json.load(open(man_path, encoding="utf-8"))
-        bad = []
-        for f in man.get("files", []):
+        # The log's copy of the manifest is the one that counts: it is inside the chain.
+        logged = sealed[-1]["data"].get("manifest") or {}
+        bad, notes = [], []
+        try:
+            man = json.load(open(man_path, encoding="utf-8"))
+        except ValueError:
+            man = None
+        if audit.redact(man) != logged:
+            bad.append("manifest.json is not the manifest the log recorded at sealing")
+        for f in logged.get("files", []):
             p = os.path.join(folder, f["file"])
             if not os.path.exists(p):
-                bad.append(f"{f['file']} is missing")
+                what = f"{f['file']} is missing"
             elif audit.file_digest(p) != f["sha256"]:
-                bad.append(f"{f['file']} has changed")
+                what = f"{f['file']} has changed"
+            else:
+                continue
+            # Versions before 3.2.0 listed files that are not part of the record (the
+            # system's .DS_Store, the rendered report); a change to one of those is no fault.
+            (bad if session_mod.sealed_file(f["file"]) else notes).append(what)
         rep.add(PASS if not bad else FAIL, "6. sealed record matches its manifest",
-                f"{len(man.get('files', []))} files verified" if not bad else "; ".join(bad))
+                (f"{len(logged.get('files', []))} files verified"
+                 + (f" ({'; '.join(notes)}: not part of the record)" if notes else ""))
+                if not bad else "; ".join(bad))
 
     # --------------------------------------- 7. every action names its operator
     if not entries:
@@ -225,7 +349,9 @@ def verify_session(folder, depth=0, collected=None):
     collected.append((folder, rep))
 
     # ---------------------------------------------------------- revotes
-    for child in meta.get("revotes", []) or []:
+    # Every revote the log records is checked, whatever session.json now lists (check 3
+    # has already failed a list that differs, and a revote whose record is missing).
+    for child in begun + [c for c in meta.get("revotes", []) or [] if c not in begun]:
         cp = os.path.join(folder, child)
         if os.path.isdir(cp):
             verify_session(cp, depth + 1, collected)

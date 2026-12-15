@@ -31,12 +31,7 @@ from qualtrics import Qualtrics, QualtricsError
 
 def pages(q, path):
     """Every element of a paged Qualtrics listing."""
-    out = []
-    while path:
-        r = q.call("GET", path)
-        out += r.get("elements") or []
-        path = r.get("nextPage")
-    return out
+    return q.listing(path)
 
 
 def main():

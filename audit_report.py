@@ -15,13 +15,14 @@ import os
 import sys
 
 import audit
+import tally
 import verify_audit
 
 KIND_LABEL = {
     "session": "Session", "state": "Step", "action": "Action", "api": "Qualtrics",
     "confirm": "Confirmed", "file": "File", "count": "Count", "preflight": "Preflight",
     "archive": "Archive", "note": "Note", "problem": "Problem", "operator": "Operator",
-    "invitations": "Invitations",
+    "invitations": "Invitations", "chair": "Chair's decision", "final": "Final ranking",
 }
 
 
@@ -115,6 +116,49 @@ def render(folder):
                     "in a folder beneath this one, verified above:</p><ul>" +
                     "".join(f"<li>{e(r)}</li>" for r in revotes) + "</ul>")
 
+    # What the ballot asked, the order it decided, and (after a revote) the final ranking
+    # and the chair's decisions: all as the log records them.
+    parts = list(meta.get("ballot_parts") or ["offer", "ranking"])
+    asked = {("offer", "ranking"): "Whether each candidate meets the basic requirements of "
+                                   "the search (Yes, No or Abstain), and the ranking",
+             ("offer",): "Whether the candidate meets the basic requirements of the search "
+                         "(Yes, No or Abstain); with one candidate there is nothing to rank",
+             ("ranking",): "The ranking only: this is a revote, and who qualifies was "
+                           "settled by the first vote"}.get(tuple(parts), ", ".join(parts))
+    if res and res.get("quorum_met") is False:
+        order_html = "— (quorum was not met: the ballot decided nothing)"
+    else:
+        order_html = tally.order_text(res.get("order") or [], res.get("tied"),
+                                      " &gt; ", e) or "—"
+    finals = [en for en in entries if en.get("kind") == "final"]
+    final_html = ""
+    if finals:
+        f = finals[-1]["data"].get("final") or {}
+        steps = "".join(f"<li>{e(x)} placed above {e(y)} by: {e(how)}</li>" for x, y, how in
+                        zip(f.get("order") or [], (f.get("order") or [])[1:],
+                            f.get("decided_by") or []))
+        final_html = ("<dt>Final ranking</dt><dd><b>"
+                      + ", then ".join(e(x) for x in f.get("order") or [])
+                      + f"</b><ul>{steps}</ul></dd>")
+    for en in entries:
+        if en.get("kind") == "chair":
+            d = en.get("data") or {}
+            final_html += (
+                f"<dt>The chair's decision</dt><dd>{e(d.get('chair', ''))} placed "
+                f"{e(', then '.join(d.get('order') or []))}.<br><span class='q'>Reasons: "
+                f"</span><span style='white-space:pre-wrap'>{e(d.get('reasons', ''))}</span>"
+                f"</dd>")
+    # What was decided comes before anything else about the vote (Sam, 15 December 2026).
+    # Where a revote or the chair settled a position, that is the final ranking, and the
+    # first ballot's own result (a revote was needed) is given after it, as what it was.
+    status = e(res.get("status", "not counted"))
+    if finals:
+        result_rows = (final_html + f"<dt>The first ballot's result</dt><dd>{status}</dd>"
+                       f"<dt>The first ballot's order</dt><dd>{order_html}</dd>")
+    else:
+        result_rows = (f"<dt>Result</dt><dd><b>{status}</b></dd>"
+                       f"<dt>Order</dt><dd>{order_html}</dd>{final_html}")
+
     doc = f"""<!doctype html><html><head><meta charset="utf-8">
 <title>Audit record — {e(meta.get('title', os.path.basename(folder)))}</title><style>
  body{{font:14px/1.5 -apple-system,Segoe UI,Arial,sans-serif;max-width:60em;margin:2em auto;
@@ -152,13 +196,13 @@ def render(folder):
 
 <h2>The vote</h2>
 <dl>
+{result_rows}
 <dt>Run by</dt><dd>{ops_html}</dd>
 <dt>Candidates</dt><dd>{e(', '.join(meta.get('candidates') or []))}</dd>
+<dt>The ballot asked</dt><dd>{e(asked)}</dd>
 <dt>Electorate</dt><dd>{e(str(meta.get('eligible', '—')))} eligible, quorum {e(str(meta.get('quorum', '—')))}</dd>
 <dt>Ballots received</dt><dd>{e(str(res.get('ballots', '—')))}</dd>
 <dt>Qualtrics survey</dt><dd>{e(str(meta.get('survey_id') or '—'))}{' (since deleted from Qualtrics)' if meta.get('survey_id_deleted') else ' (held by the service account)'}</dd>
-<dt>Result</dt><dd><b>{e(res.get('status', 'not counted'))}</b></dd>
-<dt>Order</dt><dd>{' &gt; '.join(e(x) for x in (res.get('order') or [])) or '—'}</dd>
 <dt>Final state</dt><dd>{e(str(meta.get('state')))}</dd>
 </dl>
 

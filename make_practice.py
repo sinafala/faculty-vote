@@ -6,9 +6,13 @@ Writes into ./practice:
   voters_practice.csv              25 fictional voters (example.edu addresses)
   voters_practice_rank_vote.csv    the first 15 of them, for the senior-rank vote
   export_<scenario>.csv            simulated Qualtrics exports, in the real export layout:
-                                   a question per place in the ranking (since 14 Dec 2026)
+                                   the offer questions as the procedure words them (since
+                                   15 Dec 2026) and a question per place in the ranking; a
+                                   revote's has the ranking only, and a vote on one candidate
+                                   the offer question only
   export_1_clear_winner_rank_order.csv   scenario 1 in the older layout (one Rank Order
-                                   question), so the tests prove older records still count
+                                   question) and the older wording of the offer question, so
+                                   the tests prove older records still count
   tallypy_<scenario>.csv           the same ballots in tally.py's simpler format
 Everything is deterministic: rerunning it reproduces the same files byte for byte.
 """
@@ -17,6 +21,7 @@ import csv, os, random, datetime
 OUT = "practice"
 os.makedirs(OUT, exist_ok=True)
 NAMES = ["Ana Rivera", "Ben Osei", "Chen Wu"]
+DEE = "Dee Park"                    # a fourth candidate, for the vote with two ties
 
 VOTERS = [
     ("Priya", "Anand"), ("Marcus", "Bell"), ("Dana", "Cho"), ("Omar", "Darwish"),
@@ -55,18 +60,22 @@ def ordinal(k):
     return f"{k}{'th' if 10 <= k % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(k % 10, 'th')}"
 
 
-def export_rows(cands, ballots, seed, form="places"):
+def export_rows(cands, ballots, seed, form="places", offer=True):
     """Build a Qualtrics-style export: 3 header rows then one row per ballot. form="places"
     is the ballot since 14 December 2026, a question per place in the ranking, each holding
     the candidate chosen there (or No one, or blank); "rank_order" is the older ballot, one
-    Rank Order question with a column per candidate holding its rank."""
+    Rank Order question with a column per candidate holding its rank. offer=False is a
+    revote's export: the ranking only. One candidate: the offer question only."""
     rng = random.Random(seed)
     n = len(cands)
+    places = range(1, n + 1) if n > 1 else []
     if form == "places":
-        qcols = [f"OFFER{i + 1}" for i in range(n)] + [f"PLACE{k}" for k in range(1, n + 1)]
-        qtext = ([f"Do you support extending an offer to {c}?" for c in cands] +
-                 [(f"{RANK_INTRO}<br><br>" if k == 1 else "") + f"Your {ordinal(k)} choice"
-                  for k in range(1, n + 1)])
+        qcols = ([f"OFFER{i + 1}" for i in range(n)] if offer else []) \
+            + [f"PLACE{k}" for k in places]
+        qtext = ([f"Does {c} meet the basic requirements of the search?" for c in cands]
+                 if offer else []) + \
+                [(f"{RANK_INTRO}<br><br>" if k == 1 else "") + f"Your {ordinal(k)} choice"
+                 for k in places]
     else:
         qcols = [f"Q{i + 1}" for i in range(n)] + [f"Q{n + 1}_{i + 1}" for i in range(n)]
         qtext = ([f"Do you support extending an offer to {c}?" for c in cands] +
@@ -87,18 +96,21 @@ def export_rows(cands, ballots, seed, form="places"):
             # An empty place is blank, but on odd rows the first empty one is No one: both
             # mean nobody. No one can be chosen once only, as later places no longer offer it.
             at = {k: c for c, k in rank.items()}
-            ranking = [at.get(k, "") for k in range(1, n + 1)]
+            ranking = [at.get(k, "") for k in places]
             if i % 2 and "" in ranking:
                 ranking[ranking.index("")] = "No one"
         else:
             ranking = [rank.get(c, "") for c in cands]
-        rows.append(meta + [yes.get(c, "") for c in cands] + ranking)
+        rows.append(meta + ([yes.get(c, "") for c in cands] if offer else []) + ranking)
     return rows
 
 
-def write_scenario(tag, cands, ballots, seed=1):
+def write_scenario(tag, cands, ballots, seed=1, offer=True):
     with open(f"{OUT}/export_{tag}.csv", "w", newline="", encoding="utf-8") as fh:
-        csv.writer(fh).writerows(export_rows(cands, ballots, seed))
+        csv.writer(fh).writerows(export_rows(cands, ballots, seed, offer=offer))
+    if not offer:
+        print(f"export_{tag}.csv  ({len(ballots)} ballots, the ranking only)")
+        return
     if tag == "1_clear_winner":
         with open(f"{OUT}/export_{tag}_rank_order.csv", "w", newline="", encoding="utf-8") as fh:
             csv.writer(fh).writerows(export_rows(cands, ballots, seed, form="rank_order"))
@@ -139,11 +151,9 @@ b3 = [({A: "Yes", B: "Yes", C: "No"}, rk(A, B, C))] * 12 + \
      [({A: "Yes", B: "Yes", C: "No"}, rk(B, A, C))] * 12
 write_scenario("3_tie_revote_needed", NAMES, b3, seed=33)
 
-# 4. the revote that follows scenario 3: two candidates only
-b4 = [({A: "Yes", B: "Yes"}, rk(A, B))] * 13 + \
-     [({A: "Yes", B: "Yes"}, rk(B, A))] * 9 + \
-     [({A: "No", B: "Yes"}, rk(B, A))] * 2
-write_scenario("4_revote_two_candidates", [A, B], b4, seed=44)
+# 4. the revote that follows scenario 3: the two tied candidates, the ranking only
+b4 = [({}, rk(A, B))] * 13 + [({}, rk(B, A))] * 11
+write_scenario("4_revote_two_candidates", [A, B], b4, seed=44, offer=False)
 
 # 5. abstentions, partial rankings, one voter who ranks nobody
 b5 = []
@@ -160,5 +170,23 @@ b6 += [({A: "No", B: "No", C: "Yes"}, rk(C, A, B))] * 8
 b6 += [({A: "Yes", B: "No", C: "No"}, rk(A, B, C))] * 8
 b6 += [({A: "No", B: "Yes", C: "No"}, rk(B, C, A))] * 7
 write_scenario("6_no_qualifier", NAMES, b6, seed=66)
+
+# 7. two ties: A and B level for first, C and D level for third. Both are revoted.
+D = DEE
+YES4 = {A: "Yes", B: "Yes", C: "Yes", D: "Yes"}
+b7 = [(YES4, rk(A, B, C, D))] * 7 + [(YES4, rk(B, A, D, C))] * 7
+write_scenario("7_two_ties", [A, B, C, D], b7, seed=77)
+
+# 8. one candidate: the offer question only, nothing to rank
+b8 = [({A: "Yes"}, {})] * 15 + [({A: "No"}, {})] * 6 + [({A: "Abstain"}, {})] * 3
+write_scenario("8_one_candidate", [A], b8, seed=88)
+
+# 9. a revote that leaves A and B level again: the chair decides
+b9 = [({}, rk(A, B))] * 12 + [({}, rk(B, A))] * 12
+write_scenario("9_revote_still_level", [A, B], b9, seed=99, offer=False)
+
+# 10. the revote for the lower tie of scenario 7: C and D
+b10 = [({}, rk(D, C))] * 14 + [({}, rk(C, D))] * 10
+write_scenario("10_revote_lower_pair", [C, D], b10, seed=110, offer=False)
 
 write_voters()

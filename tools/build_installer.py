@@ -33,6 +33,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import zipfile
 import zlib
@@ -54,8 +55,8 @@ QUICK_GUIDE = "Faculty Vote Quick Guide.html"
 MACHO_MAGIC = {bytes.fromhex(m) for m in
                ("feedface", "feedfacf", "cefaedfe", "cffaedfe", "cafebabe", "bebafeca")}
 #: The modules the window imports indirectly; PyInstaller is told about each by name.
-HIDDEN = ["audit", "audit_report", "config", "qualtrics", "report", "session", "tally",
-          "verify_audit", "votecontrol", "version", "guide", "textout"]
+HIDDEN = ["audit", "audit_report", "chairbox", "config", "qualtrics", "report", "session",
+          "tally", "verify_audit", "votecontrol", "version", "guide", "textout"]
 #: The notary credentials in the environment, by form, in the order preferred. A form is used
 #: only when every one of its variables is set; with none set, a keychain profile is used.
 NOTARY_ENV = {"api-key": ("APPLE_API_KEY_PATH", "APPLE_API_KEY_ID", "APPLE_API_ISSUER"),
@@ -344,9 +345,15 @@ def _notarytool(command: list[str], auth: tuple[str, ...], *, json_out: bool = F
 NOTARY_WAIT = "5m"
 NOTARY_TRIES = 8
 FINISHED = ("Accepted", "Invalid", "Rejected")
+#: A call to the service that fails outright (the network, or Apple's own error) is no
+#: verdict either. Seconds to pause before the next try, and how many submissions may fail
+#: in a row, with none ever taken, before it is the fault to report (wrong credentials).
+NOTARY_PAUSE = 30
+NOTARY_REFUSALS = 3
 
 
-def notarise_with_retries(submit, wait, info, tries=NOTARY_TRIES, say=print) -> dict:
+def notarise_with_retries(submit, wait, info, tries=NOTARY_TRIES, say=print,
+                          pause=time.sleep) -> dict:
     """Notarise, submitting again whenever Apple has not answered within NOTARY_WAIT.
 
     submit() makes a submission and returns its id; wait(id) waits up to NOTARY_WAIT for it;
@@ -354,27 +361,47 @@ def notarise_with_retries(submit, wait, info, tries=NOTARY_TRIES, say=print) -> 
     asked about, since an earlier one may have finished in the meantime, and any accepted one
     serves: the ticket is found by the file's hash, whichever submission earned it. A
     rejection is a fault, not a delay, so it is returned at once for the caller to report.
-    Raises if every try is used up with nothing finished.
+
+    A call that fails outright is not an answer either (3.1.0's Intel build stopped on one
+    failed question, and passed when run again). A question that fails is asked again at the
+    next try. A submission that fails is made again after NOTARY_PAUSE; only when
+    NOTARY_REFUSALS fail in a row and none was ever taken is that raised, as the fault it
+    then probably is. Raises too if every try is used up with nothing finished.
     """
-    pending = []
+    pending, refused, last = [], 0, None
     for n in range(1, tries + 1):
-        sid = submit()
-        pending.append(sid)
-        say(f"notarisation: submission {sid} (try {n} of {tries}); waiting up to "
-            f"{NOTARY_WAIT}")
         try:
-            wait(sid)
-        except RuntimeError as e:                       # a timed-out wait is not the answer
+            sid = submit()
+        except RuntimeError as e:
+            sid, last, refused = None, e, refused + 1
             say(f"notarisation: {e}")
+            if not pending and refused >= NOTARY_REFUSALS:
+                raise RuntimeError(f"Apple's notary service took none of {refused} "
+                                   f"submissions. The last answer: {e}") from e
+            pause(NOTARY_PAUSE)
+        if sid:
+            refused = 0
+            pending.append(sid)
+            say(f"notarisation: submission {sid} (try {n} of {tries}); waiting up to "
+                f"{NOTARY_WAIT}")
+            try:
+                wait(sid)
+            except RuntimeError as e:                   # a timed-out wait is not the answer
+                say(f"notarisation: {e}")
         for earlier in pending:
-            result = info(earlier)
+            try:
+                result = info(earlier)
+            except RuntimeError as e:                   # nor is a question that failed
+                last = e
+                say(f"notarisation: {e}")
+                continue
             if result.get("status") in FINISHED:
                 return dict(result, tries=n)
         say(f"notarisation: Apple has not finished with {len(pending)} submission(s) yet; "
-            + ("submitting again" if n < tries else "giving up"))
+            + ("trying again" if n < tries else "giving up"))
     raise RuntimeError(f"Apple's notary service had not finished any of {tries} submissions "
                        f"({', '.join(pending)}) after {NOTARY_WAIT} each. Run the job again "
-                       f"later.")
+                       f"later." + (f" The last failed call: {last}" if last else ""))
 
 
 def notarise_dmg(dmg: Path, identity: str, auth: tuple[str, ...]) -> dict:
