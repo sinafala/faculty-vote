@@ -142,6 +142,52 @@ programmed, two of what the windows do when something goes wrong)
   was. If it stays unreadable the message says that; it no longer says that another copy
   changed the vote, or that nothing was done when the invitations had gone out.
 
+**The simple window** (on the `simple-gui` branch)
+
+- It follows every ruling above: a vote on one candidate; a revote for each tied group, one
+  at a time, each asking for the ranking only; a revote below quorum held again; **Record
+  the chair's decision…** where a revote leaves candidates level; and a result that gives
+  the final ranking with what decided each position.
+- **It no longer seals over a problem unasked.** If the checks on the ballots find one
+  (below quorum, more ballots than voters, a late ballot, identifiers in the download), the
+  problem is shown and the record is sealed only on **Seal the record**; that the operator
+  saw the problems goes in the record.
+- **"Sealed and verified" is said only of a record just checked.** The result screen
+  verifies the sealed record itself, and says plainly when it did not verify.
+- **Try again goes on from where the vote stands.** A revote whose sending failed is
+  carried on, not begun a second time. When a step the program takes by itself keeps
+  failing, the window stops there with **Try again**, instead of repeating the failure.
+- **An unfinished vote no longer blocks the window.** **Begin a new vote instead…** leaves
+  it as it is; several unfinished votes are listed to choose from; a vote begun but never
+  sent, declined for abandoning, returns to the start instead of asking again without end;
+  a record that cannot be read does not stop the window starting.
+- **One thing at a time.** Work asked for while a step runs waits its turn, and the turnout
+  is not asked for while a question is on the screen, so no two steps ever write to a
+  vote's record at once. The audit log is also safe against two writers in itself: each
+  entry is chained, under a lock, to the last entry in the file.
+- The window does not close while a step is running; a step that ends its thread outright
+  is shown as an error; when a vote is over, nothing of it is left in the window's hidden
+  screens or in memory (the candidates, the keys that were checked).
+- A revote goes to the voter list the vote loaded last, where both a workbook and a CSV
+  are in its folder.
+- **A problem is shown before anything rests on the count.** A late ballot, or more ballots
+  than voters, in a vote that is also tied used to appear only after the revote had been
+  sent and sealed. It is now shown first; **Go on** enters in the record that it was seen.
+- A vote begun in the full window, where fewer voters may be listed than may vote, is
+  carried on as it stands. Its revote no longer stops over and over on "Only 24 of the 25
+  voters were loaded".
+- The screen asking for a second group's revote says which candidates are already revoted,
+  instead of repeating that they need one.
+- The result says who qualifies and who does not.
+- A click on **Close the vote and tally** or **Abandon** while the turnout is being asked
+  for is no longer lost: it waits its turn.
+- An abandonment that deleted the ballot and then stopped is offered again to finish, not
+  shown as a vote still open.
+- The tests take a whole vote (a tie, a revote, the chair's decision, the sealing) through
+  the driver with each write to its folder failing in turn, and with the program stopping
+  there: every one of them must still seal and verify, with one mailing for each ballot.
+- `--stand-in` has a practice vote for each flow: `tie`, `chair`, `two`, `one`, `quorum`.
+
 **Found by this version's live dry runs** (15 December: 20 of 21 steps, then 22 of 22)
 
 - **Whether something is gone from Qualtrics is decided from more than one answer.** Asked

@@ -4,10 +4,12 @@ autopilot.py — the simple window's driver: the whole vote, done for the operat
 The simple window (simple_app.py) asks a person only for what a person must give: their
 name, the Qualtrics keys if none are kept, the vote's title, its candidates and its voters.
 It asks a person to act only where the procedure needs one: to send the ballot, to close
-it, and to send a revote when the count calls for one. Everything between is done here,
-step by step, through votecontrol.VoteRun, exactly as the full window takes each step. So
-the vote's record is the same as the full window's: every step in its order, every call to
-Qualtrics in the audit log, and every rule enforced by the procedure itself (session.py).
+it, to send a revote for each group of candidates the count leaves level, to record the
+chair's decision where a revote leaves them level again, and to seal the record when the
+checks on the ballots found a problem. Everything between is done here, step by step,
+through votecontrol.VoteRun, exactly as the full window takes each step. So the vote's
+record is the same as the full window's: every step in its order, every call to Qualtrics
+in the audit log, and every rule enforced by the procedure itself (session.py).
 
 The steps are not shown. When one goes wrong, NeedsAttention says what happened in plain
 words, and what may be done now: try again, or abandon the vote (only before its ballot
@@ -17,15 +19,22 @@ Each function here starts from wherever the vote's record says it has got to, so
 be carried on after the program was closed, and "try again" simply calls the same function.
 
 The number of faculty who may vote is the number of voters listed: the window does not ask
-for it separately (the full window asks, and warns when the two differ).
+for it separately (the full window asks, and warns when the two differ). A vote begun in
+the full window, where the two may differ, is carried on here as it stands.
 """
+import contextlib
 import datetime
 import glob
+import io
 import os
 import re
 import time
 
+import audit_report
 import config
+import session as session_mod
+import tally
+import verify_audit
 import votecontrol
 from qualtrics import NO_ONE, Qualtrics, QualtricsError
 from session import StepError
@@ -39,10 +48,16 @@ READY = "ready"          # its voters are loaded: the ballot may be sent
 SENDING = "sending"      # sent; Qualtrics has not yet reported every invitation sent
 VOTING = "voting"        # every invitation sent: voting is open
 COUNTING = "counting"    # closed, not yet counted
-REVOTE = "revote"        # counted, and a revote is needed
+REVOTE = "revote"        # counted, and a group of candidates left level needs its revote
+CHAIR = "chair"          # every revote is sealed, and one left candidates level: the chair
+REVIEW = "review"        # counted, and the checks found a problem: shown before going on
 SEALING = "sealing"      # counted, and nothing more is needed: it is sealed next
 DONE = "done"            # sealed
 ABANDONED = "abandoned"
+ABANDONING = "abandoning"  # an abandonment deleted the ballot and stopped: it is finished
+
+#: How the record words the operator's choice to go on, having seen what the checks found.
+SEEN = "The checks on the ballots found: "
 
 #: Seconds to wait before each look at a step Qualtrics finishes in its own time. Its check
 #: of a new ballot can fail for a minute while the survey is indexed; invitations take a
@@ -66,7 +81,7 @@ def _step(run, what, fn, options=(RETRY, ABANDON)):
     """Take one step, turning a refusal or a failure into NeedsAttention."""
     try:
         return fn()
-    except (StepError, QualtricsError, OSError, ValueError, KeyError) as e:
+    except (StepError, QualtricsError, tally.CountError, OSError, ValueError, KeyError) as e:
         raise NeedsAttention(f"Could not {what}.\n\n{e}", options, run) from e
 
 
@@ -107,10 +122,13 @@ def check_inputs(operator, title, names_text, voters_text):
     if not title.strip():
         problems.append("Give the vote a title.")
     names = [n.strip() for n in names_text.splitlines() if n.strip()]
-    if len(names) < 2:
-        problems.append("List at least two candidates, one per line.")
+    if not names:
+        problems.append("List the candidates, one per line (a vote on one candidate has "
+                        "the Yes/No question only).")
     if len({n.lower() for n in names}) != len(names):
         problems.append("A candidate is listed twice.")
+    if any("|" in n for n in names):
+        problems.append("A candidate's name cannot contain the character | .")
     if any(n.lower() == NO_ONE.lower() for n in names):
         problems.append(f"A candidate cannot be called {NO_ONE!r}: it is the ranking's "
                         f"choice for an empty place.")
@@ -160,7 +178,8 @@ def quorum(eligible):
 
 # ------------------------------------------------------------- finding a vote
 def unfinished(root):
-    """Votes under this folder that are neither sealed nor abandoned, newest first."""
+    """Votes under this folder that are neither sealed nor abandoned, newest first. (A
+    revote lives inside its first vote's folder, and is reached through it.)"""
     return [v for v in votecontrol.list_sessions(root)
             if v["state"] not in ("archived", "abandoned")]
 
@@ -171,13 +190,34 @@ def resume(folder, operator, client_id, client_secret, base_url=None):
                                         base_url=base_url), ())
 
 
+def top_of(run, operator):
+    """The first vote: this one, or the one this revote belongs to."""
+    while run.s.meta.get("parent"):
+        run = _parent(run, operator)
+    return run
+
+
 def where(run, operator):
-    """(the vote to act on, its stage): this vote, or the revote under way inside it."""
+    """(the vote to act on, its stage). Worked out from the first vote down, from what its
+    record says now: the first vote itself, or the revote under way inside it. So a revote
+    that is sealed or abandoned leads back to its first vote, and to whatever that needs
+    next (another group's revote, the chair's decision, or sealing)."""
+    top = top_of(run, operator)
+    # As it stands now: another copy may have moved it on; and anything saved and not yet
+    # logged (a write failed, or the program stopped) is entered in its log.
+    if not top.s.refresh():
+        top.s.reconcile()
+    return _where(top, operator)
+
+
+def _where(run, operator):
     m, st = run.s.meta, run.state
     if st == "abandoned":
         return run, ABANDONED
     if st == "archived":
         return run, DONE
+    if m.get("survey_id_deleted") and st in session_mod.STEPS["abandon"][0]:
+        return run, ABANDONING
     if st in ("created", "built", "preflighted"):
         return run, UNSENT
     if st in ("voters_loaded", "open"):
@@ -186,15 +226,74 @@ def where(run, operator):
         return run, (VOTING if m.get("invitations_sent") else SENDING)
     if st in ("closed", "downloaded"):
         return run, COUNTING
-    if (m.get("result") or {}).get("tied") and not m.get("parent"):  # tied (a revote's
-        # tie goes to the chair: the procedure allows one revote)
-        live = run.s.live_revotes()
-        if not live:
-            return run, REVOTE
-        child = _child(run, live[-1], operator)
-        if child.state != "archived":
-            return where(child, operator)
+    # Counted. A problem the checks found is shown first, before anything more is sent or
+    # sealed: a revote, the chair's decision and the sealing all rest on this count.
+    if problems_found(run) and not problems_seen(run):
+        return run, REVIEW
+    tie = run.tie_stage()                     # are candidates left level?
+    if tie == "under_way":
+        name = next(n for _, stage, n in run.s.revote_groups() if stage == "under_way")
+        return _where(_child(run, name, operator), operator)
+    if tie == "start":
+        return run, REVOTE
+    if tie == "chair":
+        return run, CHAIR
     return run, SEALING
+
+
+def after_review(run):
+    """What comes once the operator has seen the problems and goes on: REVOTE (one is to be
+    sent, or is under way), CHAIR, or SEALING."""
+    return {"under_way": REVOTE, "start": REVOTE, "chair": CHAIR}.get(run.tie_stage(),
+                                                                      SEALING)
+
+
+def problems_seen(run):
+    """Whether the operator has been shown this vote's problems and chose to go on: the
+    record says so (acknowledge)."""
+    try:
+        return any(e.get("kind") == "confirm"
+                   and SEEN in str((e.get("data") or {}).get("question", ""))
+                   for e in run.s.log.entries())
+    except (OSError, ValueError):
+        return False
+
+
+def acknowledge(run, seen, then="Go on with the vote?"):
+    """Record that the operator was shown the problems the checks found, and chose to go
+    on. They are then not shown again before each later step."""
+    if seen and run.state == "counted" and not problems_seen(run):
+        _step(run, "record that the problems were seen",
+              lambda: run.s.log.confirm(SEEN + " | ".join(seen) + " " + then, "yes"),
+              (RETRY,))
+    return run
+
+
+def problems_found(run):
+    """What the checks on the stored ballots report as a problem (below quorum, more
+    ballots than voters, identifiers in the download, a ballot that arrived late). With
+    any of these the record is not sealed until the operator has seen them: sealing
+    deletes the vote from Qualtrics."""
+    try:
+        return [text for level, text in run.export_checks() if level == "PROBLEM"]
+    except (OSError, ValueError, KeyError, tally.CountError) as e:
+        return [f"The stored ballots could not be checked: {e}"]
+
+
+def next_revote(run):
+    """The group of candidates whose revote is sent next, and how many groups still need
+    one. (None, 0) if none does."""
+    waiting = [g for g, stage, _ in run.s.revote_groups() if stage == "open"]
+    return (waiting[0] if waiting else None), len(waiting)
+
+
+def held_again(run, group):
+    """How many revotes between these candidates were sealed below quorum (each decided
+    nothing, so the revote is held again)."""
+    return sum(1 for _, m in run.s._children()
+               if m and set(m.get("candidates") or []) == set(group)
+               and m.get("state") == "archived"
+               and (m.get("result") or {}).get("quorum_met") is False)
 
 
 def _child(run, name, operator):
@@ -210,8 +309,23 @@ def _parent(run, operator):
 
 
 def voters_file(folder):
-    """The voter list a vote loaded, as kept in its folder (a revote's voters are these)."""
+    """The voter list a vote loaded, as kept in its folder (a revote's voters are these).
+    If a list was loaded twice, once as a workbook and once as CSV, both are there: the one
+    loaded last is the list the vote went to, and the record says which."""
     found = sorted(glob.glob(os.path.join(folder, "voters.*")))
+    if len(found) > 1:
+        try:
+            import audit
+            for e in reversed(audit.AuditLog(os.path.join(folder, "audit.jsonl")).entries()):
+                kept = (e.get("data") or {}).get("path") or ""
+                if e.get("kind") == "file" and os.path.basename(kept).startswith("voters."):
+                    here = os.path.join(folder, os.path.basename(kept))
+                    if here in found:
+                        return here
+                    break
+        except (OSError, ValueError):
+            pass
+        found.sort(key=os.path.getmtime, reverse=True)
     return found[0] if found else None
 
 
@@ -242,9 +356,12 @@ def send(run, voters, confirmed_by, wait=time.sleep):
         _step(run, "create the ballot in Qualtrics", run.build)
     if run.state == "built":
         _check_ballot(run, wait)
+    # A list that did not all go in (Qualtrics refused an address) is loaded again. The
+    # measure is the list itself, not the number of faculty who may vote: the full window
+    # lets the two differ.
     if run.state == "preflighted" or (
-            run.state == "voters_loaded"
-            and run.s.meta.get("voters_loaded") != run.s.meta["eligible"]):
+            run.state == "voters_loaded" and voters is not None and len(voters)
+            and run.s.meta.get("voters_loaded") != len(voters)):
         _load(run, voters)
     if run.state == "voters_loaded":
         _step(run, "open the ballot", run.open_ballot)
@@ -283,8 +400,8 @@ def _load(run, voters):
             path = run.save_typed_voters(voters.people)
         return run.load_voters(path)
     added, _ = _step(run, "load the voters into Qualtrics", go)
-    if added != run.s.meta["eligible"]:
-        raise NeedsAttention(f"Only {added} of the {run.s.meta['eligible']} voters were loaded "
+    if added != len(voters):
+        raise NeedsAttention(f"Only {added} of the {len(voters)} voters were loaded "
                              f"into Qualtrics, so the ballot has not been sent. Try again; "
                              f"if it happens again, abandon this vote.", (RETRY, ABANDON), run)
 
@@ -324,9 +441,16 @@ def close_and_count(run):
 
 
 def revote(run, confirmed_by, wait=time.sleep):
-    """Begin the revote the count calls for, between the tied candidates, and send it to the
-    same voters (the list this vote loaded). Returns the revote."""
-    child = _step(run, "begin the revote", run.start_revote)
+    """Send the revote for the next group of candidates still level, to the same voters
+    (the list this vote loaded). If that revote was already begun and stopped part-way, it
+    is carried on, not begun a second time. Returns the revote."""
+    under_way = next((n for _, stage, n in run.s.revote_groups() if stage == "under_way"),
+                     None)
+    if under_way:
+        child = _step(run, "open the revote's record",
+                      lambda: _child(run, under_way, confirmed_by), (RETRY,))
+    else:
+        child = _step(run, "begin the revote", run.start_revote, (RETRY,))
     voters = voters_file(run.folder)
     if not voters:
         raise NeedsAttention("This vote's voter list is not in its folder, so the revote "
@@ -335,24 +459,29 @@ def revote(run, confirmed_by, wait=time.sleep):
     return send(child, Voters(people, voters), confirmed_by, wait)
 
 
-def seal(run, operator):
-    """Seal this vote, then each vote above it that was waiting on it (a revote's first
-    vote). Sealing verifies the record first, and only then deletes the vote from
-    Qualtrics. Returns the top vote."""
-    while True:
+def chair_decides(run, order, reasons, chair):
+    """Record the chair's decision between candidates a revote left level."""
+    return _step(run, "record the chair's decision",
+                 lambda: run.record_chair_decision(order, reasons, chair), (RETRY,))
+
+
+def seal(run, operator, seen=None):
+    """Seal this vote. Sealing verifies the record first, and only then deletes the vote
+    from Qualtrics. seen: the problems the checks found, which the operator was shown and
+    chose to seal over (it goes in the record). Returns the vote to go on with: for a
+    revote, the vote it belongs to, which may need another revote, the chair's decision,
+    or sealing in its turn."""
+    acknowledge(run, seen, "Seal the record, which deletes the vote from Qualtrics?")
+    if run.state != "archived":
         out = _step(run, "seal the record", run.archive, (RETRY,))
         if not out["verified"]:
             raise NeedsAttention(
                 "The record was sealed, but it did not verify:\n\n"
                 + "".join(f"  {c}: {d}\n" for _, c, d in out["failures"])
+                + "".join(f"\n{n}\n" for n in out.get("notes") or [])
                 + "\nDo not rely on it until each failure is explained. Open its folder in "
                   "the full program, and tell whoever looks after the program.", (), run)
-        if not run.s.meta.get("parent"):
-            return run
-        up = _parent(run, operator)
-        if up.state != "counted":
-            return up
-        run = up
+    return _parent(run, operator) if run.s.meta.get("parent") else run
 
 
 def abandon(run, reason, confirmed_by):
@@ -362,23 +491,67 @@ def abandon(run, reason, confirmed_by):
 
 
 def outcome(run, operator):
-    """What a sealed vote decided, as lines to show: its result, then each revote's, and any
-    problem found in the ballots."""
+    """What a sealed vote decided, as (lines to show, the problems found in the ballots,
+    what failed when the sealed record was verified just now). The lines give the final
+    ranking first, with what decided each position, where there is one; then the vote's
+    result, each revote's, and the chair's decision. Where there is no ranking, the vote's
+    own result is the first line, and says why."""
     lines, problems = [], []
-    while run is not None:
-        m = run.s.meta
+
+    def tell(r, label):
+        m = r.s.meta
         res = m.get("result") or {}
-        label = "The vote" if not m.get("parent") else "The revote"
         lines.append(f"{label} ({', '.join(m['candidates'])}): {res.get('status', '')}")
-        if res.get("order"):
-            lines.append("    Order: " + " > ".join(res["order"]))
         if res.get("ballots") is not None:
             lines.append(f"    {res['ballots']} ballots; quorum {m['quorum']} of "
                          f"{m['eligible']}.")
+        if not m.get("parent") and len(m["candidates"]) > 1 \
+                and res.get("quorum_met") is not False and "qualified" in res:
+            yes = list(res["qualified"])
+            no = [c for c in m["candidates"] if c not in yes]
+            lines.append("    Qualifies: " + (", ".join(yes) if yes else "nobody") + "."
+                         + (f" Does not qualify: {', '.join(no)}." if no else ""))
+        if r.state == "archived" and not os.path.exists(
+                os.path.join(r.folder, "audit_report.html")):
+            # A stop just after sealing left the readable copy unwritten. It is only a
+            # copy: if it cannot be written now either, the record stands without it.
+            with contextlib.suppress(Exception), contextlib.redirect_stdout(io.StringIO()):
+                audit_report.render(r.folder)
         try:
-            problems += [t for lvl, t in run.export_checks() if lvl == "PROBLEM"]
-        except (OSError, ValueError):
+            problems.extend(f"{label}: {t}" for lvl, t in r.export_checks()
+                            if lvl == "PROBLEM")
+        except (OSError, ValueError, KeyError, tally.CountError):
             pass
-        live = run.s.live_revotes()
-        run = _child(run, live[-1], operator) if live else None
-    return lines, problems
+    m = run.s.meta
+    tell(run, "The vote")
+    for name, cm in run.s._children():
+        if cm and cm.get("state") == "archived":
+            try:
+                tell(_child(run, name, operator), "The revote")
+            except (StepError, OSError, ValueError, KeyError):
+                lines.append(f"The revote in {name}: its record could not be read.")
+        elif cm and cm.get("state") == "abandoned":
+            lines.append(f"A revote ({', '.join(cm.get('candidates') or [])}) was abandoned.")
+    for d in m.get("chair_decisions") or []:
+        lines.append(f"The chair ({d['chair']}) decided between "
+                     f"{' and '.join(d['candidates'])}: {', then '.join(d['order'])}.")
+        lines.append(f"    The chair's reasons: {d['reasons']}")
+    res = m.get("result") or {}
+    final = m.get("final") or run.s.final()
+    if final and final.get("order") and res.get("quorum_met") is not False:
+        order, dec = final["order"], final["decided_by"]
+        if len(order) > 1 and final.get("complete"):
+            first = ["The final ranking:"]
+            first += [f"    {i}. {n}" for i, n in enumerate(order, 1)]
+            first += [f"    {x} above {y}: decided by {how}."
+                      for x, y, how in zip(order, order[1:], dec)]
+            lines[:0] = [*first, ""]             # the result first; how it was reached, below
+    failures = []
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):     # it prints as it goes
+            checked = verify_audit.verify_session(run.folder)
+        for _, rep in checked:
+            failures += [f"{c}: {d}" for lvl, c, d in rep.rows if lvl == verify_audit.FAIL]
+    except Exception as e:  # noqa: BLE001 -- a record that cannot be checked is not verified
+        failures.append(f"The record could not be checked: {type(e).__name__}: {e}")
+    return lines, problems, failures

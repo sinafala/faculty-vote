@@ -215,12 +215,30 @@ Qualtrics keys (once, if none are kept), the vote's title, its candidates and it
 voters, opens it, sends the invitations and confirms they all went out, with none of those
 steps shown. Voting stays open, with the turnout shown (asked for every 5 minutes, or
 at once with **Refresh the count**), until **Close the vote and tally**:
-the program closes, downloads, counts and seals the vote, and shows the result. If the
-count calls for a revote, **Send the revote** sends it to the same voters, and sealing the
-revote seals the first vote too. When something goes wrong, the window shows only the error,
-with what may be done: try again, or abandon the vote (until its ballot closes). When the
-vote is over, the window is cleared. A vote left open when the program closes is carried
-on when it starts again.
+the program closes, downloads, counts and seals the vote, and shows the result, with the
+ranking and what decided each position. It says the record is verified only after checking
+it.
+
+It stops for a person in four more places, and nowhere else:
+
+- **The checks on the ballots found a problem** (below quorum, more ballots than voters, a
+  ballot that arrived late). The problem is shown before anything more rests on that count.
+  If a revote or the chair's decision comes next, **Go on** leads to it; otherwise the
+  record is sealed only on **Seal the record**, which deletes the vote from Qualtrics.
+  Either way the record says the problem was seen.
+- **Candidates are level.** **Send the revote** sends a revote between them to the same
+  voters. With two tied groups there are two revotes, one after the other. A revote below
+  quorum decides nothing and is held again.
+- **A revote leaves them level again.** **Record the chair's decision…** takes the order,
+  the chair's name and the reasons; then the vote is sealed.
+- **Something went wrong.** The window shows only the error, with what may be done: try
+  again, or abandon the vote (until its ballot closes). Where the failed step is one the
+  program takes by itself, it stops there with **Try again**, and does not repeat the
+  failure.
+
+When the vote is over, the window is cleared. A vote left unfinished when the program closes
+is offered when it starts again (with several, there is a list to choose from); **Begin a
+new vote instead…** leaves it as it is. The window does not close while a step is running.
 
 Two things differ from the full window: the number who may vote is the number of voters
 listed, not entered separately; and each vote's folder is made for it, under the folder the
@@ -236,8 +254,12 @@ on its first screen while keys are kept, removes them.
 
 ```bash
 python3 simple_app.py                  # against Qualtrics
-python3 simple_app.py --stand-in       # the stand-in: nobody is emailed
-python3 simple_app.py --stand-in tie   # the same, with a tie and its revote
+python3 simple_app.py --stand-in          # the stand-in: nobody is emailed
+python3 simple_app.py --stand-in tie      # the same, with a tie and its revote
+python3 simple_app.py --stand-in chair    # a revote that leaves them level: the chair
+python3 simple_app.py --stand-in two      # two tied groups, a revote for each
+python3 simple_app.py --stand-in one      # a vote on one candidate
+python3 simple_app.py --stand-in quorum   # a vote below quorum: no decision
 ```
 
 ### Anonymity
@@ -348,7 +370,7 @@ python3 test_audit.py        # the record and the state machine
 python3 test_qualtrics.py    # the Qualtrics client, over real HTTP to a stand-in
 python3 test_app.py          # a whole vote, driven through the app's own logic
 python3 test_gui.py          # the real window, clicked through a whole vote
-python3 test_simple.py       # the simple window and its driver, with a tie and its revote
+python3 test_simple.py       # the simple window and its driver: every flow, on the stand-in
 python3 test_authorship.py   # authors, licence and repository stated alike everywhere
 python3 test_build.py        # the build's notarisation retries, against a stand-in Apple
 python3 ballot_app.py --self-test     # what the built program checks about itself
