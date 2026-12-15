@@ -60,8 +60,8 @@ def stop_if_stuck(seconds=300):
         if sys.platform == "darwin":
             try:
                 found = subprocess.run(["sample", str(os.getpid()), "1", "-file", "/dev/stdout"],
-                                       capture_output=True, text=True, timeout=90,
-                                       check=False).stdout
+                                       capture_output=True, text=True, encoding="utf-8",
+                                       errors="replace", timeout=90, check=False).stdout
                 sys.stderr.write("\n".join(found.splitlines()[:160]) + "\n")
             except (OSError, subprocess.SubprocessError) as e:
                 sys.stderr.write(f"(macOS's sample could not be run: {e})\n")
