@@ -52,14 +52,37 @@ def practice(name):
     return os.path.join(HERE, "practice", name)
 
 
+def stop_if_stuck(seconds=300):
+    """A window suite that waits for something that never comes would wait for good, and
+    print nothing (on GitHub's Macs, 15 December 2026, for 47 minutes). After five minutes
+    it says where every thread is, and stops. A whole run takes about a minute. Inside Tk
+    no Python line shows where, so on a Mac it also prints what macOS finds there."""
+    import faulthandler
+    import subprocess
+    import threading
+
+    def stop():
+        sys.stderr.write(f"\nNo end after {seconds} seconds. Where every thread is:\n")
+        faulthandler.dump_traceback(all_threads=True)
+        if sys.platform == "darwin":
+            try:
+                found = subprocess.run(["sample", str(os.getpid()), "1", "-file", "/dev/stdout"],
+                                       capture_output=True, text=True, timeout=90,
+                                       check=False).stdout
+                sys.stderr.write("\n".join(found.splitlines()[:160]) + "\n")
+            except (OSError, subprocess.SubprocessError) as e:
+                sys.stderr.write(f"(macOS's sample could not be run: {e})\n")
+        sys.stderr.flush()
+        os._exit(1)
+    guard = threading.Timer(seconds, stop)
+    guard.daemon = True
+    guard.start()
+
+
 def main():
     import textout
     textout.utf8()
-    # A window suite that waits for something that never comes would wait for good, and
-    # print nothing (on GitHub's Macs, 15 December 2026, for 47 minutes). After five minutes
-    # it says where every thread is, and stops. A whole run takes about a minute.
-    import faulthandler
-    faulthandler.dump_traceback_later(300, exit=True)
+    stop_if_stuck()
     tmp = tempfile.mkdtemp(prefix="simpletest_")
     config.app_dir = lambda: os.path.join(tmp, "settings")
     url, httpd = fake_qualtrics.serve(0, "good", practice("export_1_clear_winner.csv"))
@@ -807,6 +830,12 @@ def window_tests(tmp, url):
         os.environ.pop(k, None)
     root = tk.Tk()
     root.withdraw()
+
+    # For an error in one of its own scripts Tk puts up a dialog, and waits for a click: in
+    # a test run, a wait for good. The error is printed and counted as a failure instead.
+    def tk_error(*words):
+        check("Tk reports no error of its own", False, " ".join(str(w) for w in words)[:400])
+    root.tk.createcommand("bgerror", tk_error)
     votes = os.path.join(tmp, "window votes")
     app = simple_app.SimpleApp(root, base_url=url, votes_root=votes, wait=no_wait)
 
