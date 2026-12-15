@@ -2049,6 +2049,15 @@ def main():
     check("the first says how to rank, as the count expects it to begin",
           qs[0]["QuestionText"].startswith(RANK_MARK)
           and "only the candidates you have not yet ranked" in qs[0]["QuestionText"])
+    check("and that a candidate left unranked counts below every candidate ranked",
+          "A candidate you do not rank counts below every candidate you rank."
+          in qs[0]["QuestionText"])
+    with open(os.path.join(HERE, "practice", "export_1_clear_winner.csv"), newline="",
+              encoding="utf-8") as fh:
+        practice_head = list(csv_mod.reader(fh))[1]
+    check("the practice exports carry the ranking's words as the ballot has them",
+          qs[0]["QuestionText"] in practice_head,
+          next((t for t in practice_head if t.startswith(RANK_MARK)), "no ranking question"))
     check("each takes one answer, and may be left empty",
           all(q["Validation"]["Settings"]["ForceResponse"] == "OFF"
               and q["QuestionType"] == "MC" and q["Selector"] == "SAVR" for q in qs))

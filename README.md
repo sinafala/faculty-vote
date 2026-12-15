@@ -122,8 +122,9 @@ meet the basic requirements of the search?": Yes, No or Abstain, and each needs 
 Then the ranking, a question for each place ("Your 1st choice", "Your 2nd choice", …), each
 on a page of its own. The 1st place offers the candidates and "No one"; each later place
 offers only those not yet ranked (Qualtrics' carry forward), so nobody can be ranked twice.
-No place is required, so a voter ranks as many as they like. (Should a ballot still name a
-candidate in two places, its ranking is set aside; its offer votes still count.) The
+No place is required, so a voter ranks as many as they like; the first of these pages says
+that a candidate left unranked counts below every candidate ranked. (Should a ballot still
+name a candidate in two places, its ranking is set aside; its offer votes still count.) The
 candidates are listed in a random order, which the program sets afresh for each vote and
 each revote, and records. A vote on one candidate has the first page only: there is nothing
 to rank. A revote has the ranking only. Then invitation-only, one-vote-per-person,
