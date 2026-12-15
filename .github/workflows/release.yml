@@ -88,14 +88,17 @@ jobs:
 
       - name: The offline tests
         # The program is tested before it is wrapped up, not only afterwards. test_gui.py needs
-        # a screen, so it runs only where the runner has one.
+        # a screen, so it runs only where the runner has one. Every suite is run even when
+        # one fails, so that one run shows all that fails on a system.
         shell: bash
         run: |
-          python test_audit.py
-          python test_qualtrics.py
-          python test_app.py
-          python test_authorship.py
-          python test_build.py
+          FAILED=""
+          for T in test_audit test_qualtrics test_app test_authorship test_build; do
+            python "$T.py" || FAILED="$FAILED $T"
+          done
+          if [ -n "$FAILED" ]; then
+            echo "::error::failed:$FAILED"; exit 1
+          fi
 
       - name: The window's tests (macOS)
         if: runner.os == 'macOS'
