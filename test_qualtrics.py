@@ -73,6 +73,129 @@ def main():
         check("it says voters could vote twice", any("twice" in c for c in failed))
         check("it says ballots are not anonymous", any("anonymous" in c for c in failed))
 
+        print("\nThe ranking, as the check sees it")
+        import qualtrics as qmod
+        labels = [c["check"] for c in checks]
+        check("a correct ballot has a question for each place, and no drag-and-drop",
+              any("a question for each place, 1st to 3rd" in c for c in labels)
+              and any("not a drag-and-drop" in c for c in labels), "; ".join(labels)[-120:])
+        check("and its check covers the pages and the carrying forward",
+              any("new page" in c for c in labels) and any("page of its own" in c for c in labels)
+              and any("not yet ranked" in c for c in labels))
+        s0 = fake_qualtrics.STATE["surveys"][sid]
+        place = {int(qmod.PLACE_RE.search(v["QuestionText"]).group(1)): qid
+                 for qid, v in s0["questions"].items() if qmod.PLACE_RE.search(v["QuestionText"])}
+        pages = qmod.pages_of(q.call("GET", f"/survey-definitions/{sid}"))
+        check("the Yes/No questions are on page 1, and each place on a page of its own after",
+              [pages[f"QID{i}"] for i in (1, 2, 3)] == [0, 0, 0]
+              and [pages[place[k]] for k in (1, 2, 3)] == [1, 2, 3], str(pages))
+        check("each later place carries forward what the place before did not choose",
+              [s0["questions"][place[k]].get("DynamicChoices", {}).get("Locator") for k in (2, 3)]
+              == [f"q://{place[1]}/ChoiceGroup/UnselectedChoices",
+                  f"q://{place[2]}/ChoiceGroup/UnselectedChoices"])
+
+        def shows(k, chosen):
+            """What the voting page offers at the k-th place, after these earlier choices."""
+            first = {c["Display"]: cid for cid, c in s0["questions"][place[1]]["Choices"].items()}
+            values = {place[j]: first[n] for j, n in chosen.items()}
+            return [lbl for _, lbl in fake_qualtrics.offered(s0, place[k], values)]
+        check("the 1st place offers every candidate, and No one",
+              shows(1, {}) == names + ["No one"], str(shows(1, {})))
+        check("after Ben first, the 2nd place offers only Ana, Chen and No one",
+              shows(2, {1: "Ben Osei"}) == ["Ana Rivera", "Chen Wu", "No one"],
+              str(shows(2, {1: "Ben Osei"})))
+        check("after Ben, then Ana, the 3rd place offers only Chen and No one",
+              shows(3, {1: "Ben Osei", 2: "Ana Rivera"}) == ["Chen Wu", "No one"])
+        check("after a 1st place left empty, the 2nd offers everyone still",
+              shows(2, {}) == names + ["No one"])
+        check("after No one, a later place offers those not yet ranked (No one is used up)",
+              shows(3, {1: "Chen Wu", 2: "No one"}) == ["Ana Rivera", "Ben Osei"])
+
+        def ballot_with(change):
+            """A correctly built ballot, changed in the stand-in, then checked."""
+            sid_ = q.create_ballot("Ranking test", names)
+            s_ = fake_qualtrics.STATE["surveys"][sid_]
+            at = {int(qmod.PLACE_RE.search(v["QuestionText"]).group(1)): qid
+                  for qid, v in s_["questions"].items()
+                  if qmod.PLACE_RE.search(v.get("QuestionText", ""))}
+            change(s_, at)
+            ok_, cs = q.preflight(sid_, expected_names=names)
+            return ok_, [c["check"] for c in cs if not c["ok"]]
+        ok3, f3 = ballot_with(lambda s_, at: s_["questions"].update({"QID99": {
+            "QuestionText": "Rank the candidates", "QuestionType": "RO", "Selector": "DND",
+            "Choices": {"1": {"Display": names[0]}}, "ChoiceOrder": ["1"]}}))
+        check("a drag-and-drop ranking fails the check", not ok3
+              and any("drag-and-drop" in c for c in f3), "; ".join(f3))
+        ok4, f4 = ballot_with(lambda s_, at: s_["questions"].update(
+            {"QID98": q.place_question(len(names) + 1, names, before=at[len(names)])}))
+        check("a place too many fails the check", not ok4
+              and any("each place" in c for c in f4), "; ".join(f4))
+
+        def required(s_, at):
+            s_["questions"][at[2]]["Validation"] = {
+                "Settings": {"ForceResponse": "ON", "Type": "None"}}
+        ok5, f5 = ballot_with(required)
+        check("a place that must be answered fails the check", not ok5
+              and any("left empty" in c for c in f5), "; ".join(f5))
+
+        def no_no_one(s_, at):
+            v = s_["questions"][at[1]]
+            v["Choices"] = {k: c for k, c in v["Choices"].items() if c["Display"] != "No one"}
+        ok6, f6 = ballot_with(no_no_one)
+        check("a 1st place without No one fails the check", not ok6
+              and any("No one" in c for c in f6), "; ".join(f6))
+
+        def own_choices(s_, at):
+            s_["questions"][at[2]] = q.place_question(1, names)
+            s_["questions"][at[2]]["QuestionText"] = "Your 2nd choice"
+        ok7, f7 = ballot_with(own_choices)
+        check("a later place offering every candidate again fails the check", not ok7
+              and any("not yet ranked" in c for c in f7), "; ".join(f7))
+
+        def skips_one(s_, at):
+            s_["questions"][at[3]]["DynamicChoices"]["Locator"] = (
+                f"q://{at[1]}/ChoiceGroup/UnselectedChoices")
+        ok8, f8 = ballot_with(skips_one)
+        check("a place carrying forward from any but the place before fails the check",
+              not ok8 and any("not yet ranked" in c for c in f8), "; ".join(f8))
+
+        def one_page(s_, at):
+            for b in s_["blocks"].values():
+                b["BlockElements"] = [e for e in b["BlockElements"] if e["Type"] != "Page Break"]
+        ok9, f9 = ballot_with(one_page)
+        check("a ballot all on one page fails the check (carried choices need a page each)",
+              not ok9 and any("page of its own" in c for c in f9)
+              and any("new page" in c for c in f9), "; ".join(f9))
+
+        def first_with_offers(s_, at):
+            for b in s_["blocks"].values():
+                els = b["BlockElements"]
+                i = els.index({"Type": "Question", "QuestionID": at[1]})
+                del els[i - 1]                    # the break before the 1st place
+        ok10, f10 = ballot_with(first_with_offers)
+        check("a 1st place on the Yes/No page fails the check", not ok10
+              and f10 == ["The Yes/No questions come first, and the ranking starts on a new page"],
+              "; ".join(f10))
+        try:
+            q.create_ballot("No one", ["Ana", "No one"])
+            check("a candidate called No one is refused", False, "built")
+        except QualtricsError as e:
+            check("a candidate called No one is refused", "No one" in str(e), str(e))
+
+        print("\nA ballot that cannot be laid out in pages")
+        held = set(fake_qualtrics.STATE["surveys"])
+        fake_qualtrics.MODE = "nopages"
+        try:
+            q.create_ballot("No pages", names)
+            check("the build fails when Qualtrics refuses the pages", False, "built")
+        except QualtricsError as e:
+            check("the build fails when Qualtrics refuses the pages", "BlockElements" in str(e),
+                  str(e).splitlines()[1] if "\n" in str(e) else str(e))
+        finally:
+            fake_qualtrics.MODE = "good"
+        check("and the half-built ballot is deleted, not left in the account",
+              set(fake_qualtrics.STATE["surveys"]) == held)
+
         print("\nThe voters")
         dirid, dirname = q.default_directory()
         check("the default directory is chosen", dirid == "POOL_default", f"{dirname}")

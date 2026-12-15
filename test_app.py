@@ -18,6 +18,7 @@ import tempfile
 import audit
 import config
 import fake_qualtrics
+import session as session_mod
 import verify_audit
 import votecontrol
 from session import StepError
@@ -171,6 +172,16 @@ def main():
         for f in ("audit.jsonl", "session.json", "responses.csv", "result.txt",
                   "result.html", "audit_report.html", "manifest.json"):
             check(f"the record contains {f}", os.path.exists(r.s.path(f)))
+        listed = sorted(os.listdir(r.folder))
+        one = [{"email": "late.1@osu.edu", "firstName": "", "lastName": ""}]
+        for what, fn in (("typed", lambda: r.save_typed_voters(one)),
+                         ("corrected", lambda: r.save_corrected_voters(one, None))):
+            try:
+                fn()
+                check(f"a {what} voter list cannot be saved into a sealed vote", False, "saved")
+            except StepError:
+                check(f"a {what} voter list cannot be saved into a sealed vote",
+                      sorted(os.listdir(r.folder)) == listed)
         check("the ballots are read-only",
               oct(os.stat(r.s.path("responses.csv")).st_mode)[-3:] == "444")
         blob = open(r.s.path("audit.jsonl"), encoding="utf-8").read()
@@ -236,6 +247,72 @@ def main():
               "; ".join(f"{c}" for _, c, _ in outd["failures"]))
         httpdd.shutdown()
 
+        # ------------------- nothing leaves Qualtrics until the record here verifies
+        print("\nNothing is deleted from Qualtrics until the record here verifies")
+        rt, httpdt = run_vote(tmp, "export_1_clear_winner.csv", "Ballots altered")
+        resp = rt.s.path("responses.csv")
+        with open(resp, "rb") as fh:
+            original = fh.read()
+        mode = os.stat(resp).st_mode
+        os.chmod(resp, 0o644)                             # they are read-only once stored
+        with open(resp, "ab") as fh:                      # the stored ballots, altered
+            fh.write(b"\n")
+        try:
+            rt.archive()
+            check("sealing is refused when the stored ballots have changed", False, "sealed")
+        except StepError as e:
+            check("sealing is refused when the stored ballots have changed",
+                  rt.state == "counted" and "did not verify" in str(e)
+                  and "responses.csv" in str(e), str(e)[:80])
+        check("the ballot is still in Qualtrics",
+              rt.s.meta["survey_id"] in fake_qualtrics.STATE["surveys"])
+        check("and so is the voter list",
+              rt.s.meta["mailing_list_id"] in fake_qualtrics.STATE["lists"])
+        check("nothing was sealed", not os.path.exists(rt.s.path("manifest.json")))
+        check("the refusal is in the record",
+              any("did not verify" in str(e.get("summary", "")) for e in rt.s.log.entries()))
+        with open(resp, "wb") as fh:                      # put back as downloaded
+            fh.write(original)
+        os.chmod(resp, mode)
+        outt = rt.archive()
+        check("once the record verifies, sealing deletes the vote and seals",
+              rt.state == "archived"
+              and rt.s.meta["survey_id"] not in fake_qualtrics.STATE["surveys"]
+              and rt.s.meta["mailing_list_id"] not in fake_qualtrics.STATE["lists"])
+        order = [e.get("summary", "") for e in rt.s.log.entries()
+                 if "verified, so the vote may be deleted" in e.get("summary", "")
+                 or "from Qualtrics; the ballots are kept" in e.get("summary", "")]
+        check("the record says it verified before anything was deleted",
+              len(order) >= 2 and order[0].startswith("the record in this folder verified"),
+              "; ".join(order)[:80])
+        check("and that record verifies", outt["verified"],
+              "; ".join(f"{c}" for _, c, _ in outt["failures"]))
+        httpdt.shutdown()
+
+        # ------------------------- a download of the older ballot, through a whole vote
+        print("\nA vote whose download is in the older form (one Rank Order question)")
+        rl, httpdl = run_vote(tmp, "export_1_clear_winner_rank_order.csv", "Older form")
+        outl = rl.archive()
+        check("it counts as the same ballots do in the new form",
+              rl.s.meta["result"]["order"] == res["order"], str(rl.s.meta["result"]["order"]))
+        check("and its record verifies, the recount included", outl["verified"],
+              "; ".join(f"{c}" for _, c, _ in outl["failures"]))
+        httpdl.shutdown()
+
+        # ------------------------------------------------ one eligible voter is allowed
+        print("\nOne eligible voter is unusual, but a valid vote")
+        one = VoteRun.start(os.path.join(tmp, "records"), "One voter", NAMES, 1, ADMIN,
+                            "CID", "SECRET", "pdx1", "http://127.0.0.1:9",
+                            folder=os.path.join(tmp, "one voter"))
+        check("a vote for one eligible voter begins", one.s.meta["eligible"] == 1)
+        try:
+            VoteRun.start(os.path.join(tmp, "records"), "No voters", NAMES, 0, ADMIN,
+                          "CID", "SECRET", "pdx1", "http://127.0.0.1:9",
+                          folder=os.path.join(tmp, "no voters"))
+            check("a vote for nobody does not", False, "began")
+        except StepError as e:
+            check("a vote for nobody does not", "at least 1" in str(e), str(e))
+
         # ----------------------------------- previews and test responses are not ballots
         print("\nPreviews and test responses are not counted")
         import csv
@@ -290,10 +367,72 @@ def main():
               os.path.dirname(child.folder) == r2.folder)
         check("the revote starts at the beginning", child.state == "created", child.state)
         check("the revote keeps the same operator", child.s.operator_name == ADMIN)
+        check("a second revote cannot start while one is under way", not r2.can("revote")[0])
+        child.abandon("tried out abandoning a revote")
+        check("a revote that is abandoned leaves the tie to decide: next is a revote again",
+              r2.next_step()[0] == "revote" and r2.can("revote")[0], r2.next_step()[0])
+        child2 = r2.start_revote()
+        check("and a new one can be started", child2.s.meta["session_id"] == "revote-2")
+        check("the ballots are counted once; sealing counts them again, as a check",
+              not r2.can("count")[0] and not r2.can("download")[0])
         out2 = r2.archive()
-        check("parent and revote verify together", out2["verified"] and out2["sessions"] == 2,
+        check("parent and both revotes (one abandoned) verify together",
+              out2["verified"] and out2["sessions"] == 3,
               f"{out2['sessions']} session(s)")
         httpd2.shutdown()
+
+        # ------------------------------------- a revote still tied goes to the chair
+        print("\nOne revote, then the chair: a revote that is still tied")
+        import csv
+        with open(os.path.join(HERE, "practice", "export_4_revote_two_candidates.csv"),
+                  newline="", encoding="utf-8-sig") as fh:
+            rows = list(csv.reader(fh))
+        head, ballots = rows[:3], rows[3:]
+        ballots = ballots[:len(ballots) // 2 * 2]
+        cols = head[0]
+        for i, b in enumerate(ballots):          # every Yes; half rank each first
+            b[cols.index("OFFER1")] = b[cols.index("OFFER2")] = "Yes"
+            first, second = (("Ana Rivera", "Ben Osei") if i % 2 else ("Ben Osei", "Ana Rivera"))
+            b[cols.index("PLACE1")], b[cols.index("PLACE2")] = first, second
+        still_tied = os.path.join(tmp, "export_revote_still_tied.csv")
+        with open(still_tied, "w", newline="", encoding="utf-8") as fh:
+            csv.writer(fh).writerows(head + ballots)
+        r7, httpd7 = run_vote(tmp, "export_3_tie_revote_needed.csv", "Tied twice")
+        c7 = r7.start_revote()
+        fake_qualtrics.EXPORT_CSV = still_tied
+        c7.build()
+        c7.preflight()
+        c7.load_voters(voters_csv(os.path.join(tmp, "voters7.csv")))
+        c7.open_ballot()
+        c7.invite(confirmed_by="yes")
+        c7.check_sent()
+        c7.close_ballot()
+        c7.download()
+        c7.count()
+        st7 = c7.s.meta["result"]["status"]
+        check("the revote's result says it is still tied, and the chair decides",
+              st7.startswith("STILL TIED AFTER THE REVOTE") and "the chair decides" in st7
+              and "REVOTE REQUIRED" not in st7, st7[:70])
+        with open(c7.s.path("result.txt"), encoding="utf-8") as fh:
+            check("so does its written result", "the chair decides" in fh.read())
+        ok7, why7 = c7.can("revote")
+        check("a revote cannot have a revote of its own", not ok7 and "chair" in why7, why7[:60])
+        check("nothing calls for one, and next is to seal it",
+              not c7.needs_revote() and c7.next_step()[0] == "archive", c7.next_step()[0])
+        out7 = c7.archive()
+        check("it seals and verifies, recounted with the same wording", out7["verified"],
+              out7["failures"])
+        out7b = r7.archive()
+        check("then the first vote seals, and both verify", out7b["verified"]
+              and out7b["sessions"] == 2, out7b["failures"])
+        import guide as guide_mod
+        check("the Revote tab, for the revote, says the chair decides and points on",
+              "chair decides" in guide_mod.tab_status("revote", True, True, {"count"},
+                                                      c7.s.meta["result"],
+                                                      is_revote=True)["text"]
+              and guide_mod.button_state("revote", True, True, {"count"}, c7.s.meta["result"],
+                                         is_revote=True) == "idle")
+        httpd7.shutdown()
 
         # -------------------------------------------------- what cannot be done
         print("\nThe app cannot be made to skip a step")
@@ -339,6 +478,30 @@ def main():
             r_.invite(confirmed_by="yes")
             return r_, httpd_
 
+        url8, httpd8 = fake_qualtrics.serve(0, "good", export1)
+        r8 = VoteRun.start(os.path.join(tmp, "records"), "Not yet sent", NAMES, 25, ADMIN,
+                           "CID", "SECRET", "pdx1", url8)
+        r8.build()
+        r8.preflight()
+        r8.load_voters(voters_csv(os.path.join(tmp, "voters8.csv")))
+        r8.open_ballot()
+        ok8, why8 = r8.can("close")
+        check("an open ballot nobody has been invited to cannot be closed",
+              not ok8 and "Nobody has been invited" in why8, why8[:60])
+        r9 = VoteRun.start(os.path.join(tmp, "records"), "Dry run", NAMES, 3, ADMIN,
+                           "CID", "SECRET", "pdx1", url8)
+        r9.build()
+        r9.preflight()
+        r9.load_voters(voters_csv(os.path.join(tmp, "voters9.csv"),
+                                  [f"voter{i}@example.edu,V,N{i}" for i in range(3)]),
+                       require_osu=False)
+        r9.open_ballot()
+        check("the dry run, with placeholder addresses and nobody invited, may close it",
+              r9.can("close")[0], r9.can("close")[1][:60])
+        r8.abandon("test over", confirmed_by="yes")
+        r9.abandon("test over", confirmed_by="yes")
+        httpd8.shutdown()
+
         r6, httpd6 = invited_vote("mailslow", "Mail slow")
         check("after sending, the next step is to check they were sent",
               r6.next_step()[0] == "confirm_sent", r6.next_step()[0])
@@ -361,8 +524,13 @@ def main():
         check("now the ballot can be closed", r6.can("close")[0])
         check("only the mailing's totals were asked for, never who was sent what",
               not any("/history" in json.dumps(e) for e in r6.s.log.entries()))
-        r6.invite(confirmed_by="yes")
-        check("a second mailing has to be checked afresh", not r6.can("close")[0])
+        try:
+            r6.invite(confirmed_by="yes")
+            check("the invitations cannot be sent a second time", False, "it was allowed")
+        except StepError as e:
+            check("the invitations cannot be sent a second time (a second link each)",
+                  "second link" in str(e), str(e)[:60])
+        check("nor checked again, once confirmed sent", not r6.can("confirm_sent")[0])
         httpd6.shutdown()
 
         r7, httpd7 = invited_vote("bounce", "Bounced")
@@ -377,6 +545,101 @@ def main():
         check("an invitation marked as junk by its recipient does not, but is reported",
               sent_verdict({"sent": 25, "complaints": 1}, 25)[0]
               and "junk" in sent_verdict({"sent": 25, "complaints": 1}, 25)[1])
+
+        # -------------------------- two votes to the same faculty, the same day
+        print("\nA second vote to the same faculty the same day reaches them "
+              "(Sam's test, 14 December 2026)")
+        from votecontrol import contact_lists_of, invitation_html
+        url8, httpd8 = fake_qualtrics.serve(0, "good", export1)
+        same = voters_csv(os.path.join(tmp, "same voters.csv"))
+
+        def to_invite(name, body=None):
+            r_ = VoteRun.start(os.path.join(tmp, "records"), name, NAMES, 25, ADMIN,
+                               "CID", "SECRET", "pdx1", url8)
+            r_.build()
+            r_.preflight()
+            r_.load_voters(same)
+            r_.open_ballot()
+            r_.invite(confirmed_by="yes", body_html=body)
+            return r_
+        fixed = "<p>The ballot is open.</p><p>${l://SurveyLink?d=Open the ballot}</p>"
+        a1 = to_invite("Same day, one text", fixed)
+        a2 = to_invite("Same day, one text again", fixed)
+        passed, text, t = a2.check_sent()
+        check("the stand-in blocks an identical email to the same people within 12 hours, "
+              "as Qualtrics did", not passed and t["blocked"] == 25 and t["sent"] == 0, text[:50])
+        check("and the operator is told why, and to abandon the vote, not to tell someone",
+              "12 hours" in text and "Abandon it" in text
+              and "whoever looks after" not in text, text[:90])
+        check("the next step is then to abandon it", a2.next_step()[0] == "abandon",
+              a2.next_step()[0])
+        b1 = to_invite("Same day, first vote")
+        b2 = to_invite("Same day, second vote")
+        check("each vote's invitation is its own: it names the vote and its ballot",
+              "Same day, second vote" in b2.s.meta["invitation_text"]
+              and b2.s.meta["survey_id"] in b2.s.meta["invitation_text"]
+              and b1.s.meta["invitation_text"] != b2.s.meta["invitation_text"])
+        check("so the first vote's invitations all go out", b1.check_sent()[0])
+        check("and so do the second's, to the same faculty minutes later", b2.check_sent()[0])
+        check("every voter gets the same text: nothing in it tells one voter from another",
+              "${l://SurveyLink" in invitation_html("A vote", "SV_x")
+              and "${m://" not in invitation_html("A vote", "SV_x"))
+
+        print("\nAbandoning a vote that cannot go on")
+        try:
+            a2.abandon("")
+            check("it must say why", False, "it was allowed")
+        except StepError:
+            check("abandoning asks why, for the record", True)
+        sid, lists = a2.s.meta["survey_id"], contact_lists_of(a2.s)
+        deleted = a2.abandon("the invitations were blocked", confirmed_by="yes")
+        check("it deletes the ballot and the voter list from Qualtrics",
+              sid not in fake_qualtrics.STATE["surveys"]
+              and not any(lid in fake_qualtrics.STATE["lists"] for lid in lists)
+              and len(deleted) == 2, "; ".join(deleted))
+        check("the vote is marked abandoned, and nothing more can be done to it",
+              a2.state == "abandoned"
+              and not any(a2.can(s_)[0] for s_ in session_mod.STEPS), a2.state)
+        check("the reason is in the record", any(
+            e["kind"] == "note" and "the invitations were blocked" in e["summary"]
+            for e in a2.s.log.entries()))
+        check("the banner's next step says to begin again",
+              a2.next_step()[0] is None and "Begin a new vote" in a2.next_step()[1])
+        rep_a2 = verify_audit.verify_session(a2.folder)
+        check("its record still verifies: the steps were legal",
+              not [r_ for _, rp_ in rep_a2 for r_ in rp_.rows if r_[0] == verify_audit.FAIL],
+              "; ".join(r_[1] for _, rp_ in rep_a2 for r_ in rp_.rows
+                        if r_[0] == verify_audit.FAIL))
+        a1.check_sent()
+        a1.close_ballot()
+        try:
+            a1.abandon("too late")
+            check("a closed ballot cannot be abandoned (it is counted and sealed)", False)
+        except StepError:
+            check("a closed ballot cannot be abandoned (it is counted and sealed)", True)
+
+        print("\nLoading the voters again replaces the list in Qualtrics")
+        c1 = VoteRun.start(os.path.join(tmp, "records"), "Reloaded", NAMES, 25, ADMIN,
+                           "CID", "SECRET", "pdx1", url8)
+        c1.build()
+        c1.preflight()
+        c1.load_voters(same)
+        first = c1.s.meta["mailing_list_id"]
+        check("the voters can be loaded again, to correct them, until the ballot opens",
+              c1.can("load_voters")[0])
+        c1.load_voters(voters_csv(os.path.join(tmp, "fewer.csv"),
+                                  rows=["one.1001@osu.edu,One,Voter"]))
+        check("the earlier list is deleted from Qualtrics, not left behind",
+              first not in fake_qualtrics.STATE["lists"]
+              and c1.s.meta["mailing_list_id"] in fake_qualtrics.STATE["lists"]
+              and contact_lists_of(c1.s) == [first, c1.s.meta["mailing_list_id"]])
+        check("and the record says so", any("replaced by this one" in e["summary"]
+                                            for e in c1.s.log.entries()))
+        c1.open_ballot()
+        check("once the ballot is open, the list can no longer be changed",
+              not c1.can("load_voters")[0])
+        check("nor the ballot checked again, once passed", not c1.can("preflight")[0])
+        httpd8.shutdown()
 
         # ------------------------------------------------- Qualtrics refuses
         print("\nWhen Qualtrics refuses half way through")
@@ -514,6 +777,11 @@ def main():
         r7 = VoteRun.start(os.path.join(tmp, "records"), "Typed in", NAMES, 8, ADMIN,
                            "CID", "SECRET", "pdx1", url7)
         r7.build()
+        try:
+            r7.save_typed_voters(people)
+            check("a typed list is refused before the ballot has passed its check", False)
+        except StepError:
+            check("a typed list is refused before the ballot has passed its check", True)
         r7.preflight()
         saved = r7.save_typed_voters(people)
         check("the typed list is saved as a file in the vote's folder",
@@ -687,6 +955,122 @@ def main():
         check("the newest is first", rows[0]["created"] >= rows[-1]["created"])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+    print("\nThe ranking: one question per place")
+    import csv as csv_mod
+    import io as io_mod
+
+    import tally as tally_mod
+    from qualtrics import CARRY, NO_ONE, PLACE_RE, RANK_MARK, Qualtrics, ordinal
+    cands = ["Ana Rivera", "Ben Osei", "Chen Wu"]
+    qs = [Qualtrics.place_question(1, cands), Qualtrics.place_question(2, cands, "QID4"),
+          Qualtrics.place_question(3, cands, "QID5")]
+    check("a question for each place, ending Your 1st choice, Your 2nd choice, …",
+          [PLACE_RE.search(q["QuestionText"]).group(1) for q in qs] == ["1", "2", "3"]
+          and qs[1]["QuestionText"] == "Your 2nd choice")
+    check("the first says how to rank, as the count expects it to begin",
+          qs[0]["QuestionText"].startswith(RANK_MARK)
+          and "only the candidates you have not yet ranked" in qs[0]["QuestionText"])
+    check("each takes one answer, and may be left empty",
+          all(q["Validation"]["Settings"]["ForceResponse"] == "OFF"
+              and q["QuestionType"] == "MC" and q["Selector"] == "SAVR" for q in qs))
+    check("the 1st offers the candidates, then No one",
+          [c["Display"] for c in qs[0]["Choices"].values()] == cands + [NO_ONE]
+          and "DynamicChoices" not in qs[0])
+    check("each later one offers only what the place before did not choose",
+          [q["DynamicChoices"]["Locator"] for q in qs[1:]]
+          == [CARRY.format("QID4"), CARRY.format("QID5")]
+          and all(q["Choices"] == {} for q in qs[1:]))
+    try:
+        Qualtrics.place_question(2, cands)
+        check("a later place without the place before it is refused", False)
+    except ValueError:
+        check("a later place without the place before it is refused", True)
+    check("ordinals", [ordinal(k) for k in (1, 2, 3, 4, 11, 12, 13, 21, 22, 23)]
+          == ["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd"])
+
+    def export(ballots):
+        """A download of these ballots: (yes, no, abstain per candidate; the place answers)."""
+        buf = io_mod.StringIO()
+        w = csv_mod.writer(buf)
+        w.writerow(["Status"] + [f"OFFER{i}" for i in (1, 2, 3)] + [f"PLACE{k}" for k in (1, 2, 3)])
+        w.writerow(["Response Type"]
+                   + [f"Do you support extending an offer to {c}?" for c in cands]
+                   + [q["QuestionText"] for q in qs])
+        w.writerow(["{}"] * 7)
+        for yes, places in ballots:
+            w.writerow(["IP Address"] + yes + places)
+        buf.seek(0)
+        return tally_mod.read_qualtrics(buf, quiet=True)
+    names, rows = export([
+        (["Yes", "Yes", "No"], ["Ben Osei", "Ana Rivera", "Chen Wu"]),     # a full ranking
+        (["Yes", "No", "Abstain"], ["Chen Wu", "", ""]),                   # a first choice only
+        (["Yes", "Yes", "Yes"], [NO_ONE, "Ana Rivera", ""]),               # a gap, then one
+        (["No", "Yes", "Yes"], ["", "", ""]),                              # no ranking
+        (["Yes", "Yes", "Yes"], ["Ana Rivera", "Ben Osei", "Ana Rivera"]),  # Ana twice
+    ])
+    check("the download is read: three candidates, five ballots",
+          names == cands and len(rows) == 5, f"{names}, {len(rows)}")
+    check("a full ranking gives each candidate its place",
+          [rows[0][f"rank_{c}"] for c in cands] == ["2", "1", "3"], str(rows[0]))
+    check("a first choice alone ranks one candidate",
+          [rows[1][f"rank_{c}"] for c in cands] == ["", "", "1"])
+    check("No one and blank both leave a place empty; a later place still counts",
+          [rows[2][f"rank_{c}"] for c in cands] == ["2", "", ""])
+    check("a ballot with no ranking ranks nobody",
+          not any(rows[3][f"rank_{c}"] for c in cands))
+    a5 = tally_mod.analyze(names, rows)
+    check("a ranking naming a candidate in two places is not used, but its offer votes are",
+          a5["spoiled"] == 1 and a5["yes"]["Ana Rivera"] == 4, f"spoiled {a5['spoiled']}")
+    p = a5["pairwise"]
+    check("ranked above unranked, as before: Ana over Ben once, Ben over Ana once",
+          p[("Ana Rivera", "Ben Osei")] == 1 and p[("Ben Osei", "Ana Rivera")] == 1,
+          f"{p[('Ana Rivera', 'Ben Osei')]} / {p[('Ben Osei', 'Ana Rivera')]}")
+    def counted(name):
+        with open(os.path.join(HERE, "practice", name), encoding="utf-8-sig") as fh:
+            return tally_mod.analyze(*tally_mod.read_qualtrics(fh, quiet=True))
+    old = counted("export_1_clear_winner_rank_order.csv")
+    new = counted("export_1_clear_winner.csv")
+    check("a download of the older ballot (one Rank Order question) is still counted, alike",
+          all(old[k] == new[k] for k in ("order", "yes", "no", "pairwise", "spoiled")),
+          " > ".join(old["order"]))
+
+    print("\nThe Qualtrics keys, kept in the system's store")
+    import keystore
+    mem = keystore.use_memory()                     # never the computer's real Keychain
+    check("nothing kept, nothing loaded", keystore.load() is None)
+    keystore.save(" CID ", " SECRET ")
+    check("kept keys load back, trimmed", keystore.load() == ("CID", "SECRET"))
+    check("they are one entry, under the program's own name",
+          list(mem.items) == [(keystore.SERVICE, keystore.ACCOUNT)])
+    try:
+        keystore.save("CID", "")
+        check("a key without its secret is refused", False, "kept")
+    except keystore.KeystoreError:
+        check("a key without its secret is refused", keystore.load() == ("CID", "SECRET"))
+    check("Forget removes them", keystore.forget() and keystore.load() is None)
+    check("forgetting again is harmless", keystore.forget() is False)
+    mem.items[(keystore.SERVICE, keystore.ACCOUNT)] = "not keys"
+    try:
+        keystore.load()
+        check("something else kept there is reported, not used", False, "loaded")
+    except keystore.KeystoreError as e:
+        check("something else kept there is reported, not used", "not a pair" in str(e))
+
+    class Refusing(keystore._Memory):           # a store whose errors quote what it was given
+        def set_password(self, service, account, value):
+            raise RuntimeError(f"refused {value}")
+    keystore._memory = Refusing()
+    try:
+        keystore.save("CID", "SECRET")
+        check("a store's refusal is reported without the keys", False, "kept")
+    except keystore.KeystoreError as e:
+        check("a store's refusal is reported without the keys",
+              "SECRET" not in str(e) and "CID" not in str(e), str(e))
+    keystore._memory = None
+    check("this computer has a store the program can use",
+          keystore.available() or sys.platform not in ("darwin", "win32"),
+          keystore.backend_name())
 
     print("\nWindows: every text file names its encoding")
     bad = unnamed_encodings()

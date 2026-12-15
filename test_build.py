@@ -130,6 +130,12 @@ def main():
           and info.get("CFBundleVersion") == V.__version__,
           f"{info.get('CFBundleShortVersionString')} / {info.get('CFBundleVersion')}")
     check("the rest of Info.plist is kept", info.get("CFBundleName") == "Faculty Vote")
+    import inspect
+    src = inspect.getsource(B.main)
+    check("an unsigned Mac build is signed ad hoc again after the stamp (or macOS refuses it "
+          "the Keychain)", "sign_ad_hoc(folder)" in src
+          and src.index("stamp_bundle_version(app)") < src.index("sign_ad_hoc(folder)")
+          and src.index("sign_ad_hoc(folder)") < src.index("run_self_test("))
 
     print(f"\n{PASSED} passed, {FAILED} failed")
     return 1 if FAILED else 0

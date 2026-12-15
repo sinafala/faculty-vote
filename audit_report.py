@@ -20,7 +20,8 @@ import verify_audit
 KIND_LABEL = {
     "session": "Session", "state": "Step", "action": "Action", "api": "Qualtrics",
     "confirm": "Confirmed", "file": "File", "count": "Count", "preflight": "Preflight",
-    "archive": "Archive", "note": "Note", "problem": "Refused", "operator": "Operator",
+    "archive": "Archive", "note": "Note", "problem": "Problem", "operator": "Operator",
+    "invitations": "Invitations",
 }
 
 
@@ -155,7 +156,7 @@ def render(folder):
 <dt>Candidates</dt><dd>{e(', '.join(meta.get('candidates') or []))}</dd>
 <dt>Electorate</dt><dd>{e(str(meta.get('eligible', '—')))} eligible, quorum {e(str(meta.get('quorum', '—')))}</dd>
 <dt>Ballots received</dt><dd>{e(str(res.get('ballots', '—')))}</dd>
-<dt>Qualtrics survey</dt><dd>{e(str(meta.get('survey_id') or '—'))} (owned by the service account)</dd>
+<dt>Qualtrics survey</dt><dd>{e(str(meta.get('survey_id') or '—'))}{' (since deleted from Qualtrics)' if meta.get('survey_id_deleted') else ' (held by the service account)'}</dd>
 <dt>Result</dt><dd><b>{e(res.get('status', 'not counted'))}</b></dd>
 <dt>Order</dt><dd>{' &gt; '.join(e(x) for x in (res.get('order') or [])) or '—'}</dd>
 <dt>Final state</dt><dd>{e(str(meta.get('state')))}</dd>

@@ -9,7 +9,7 @@ the system that works entirely offline, and it is now done and tested.
 sessions/2027-02-11_soc-search/
     session.json        what this vote is, and which step it has reached
     audit.jsonl         the hash-chained log of everything that happened
-    responses.csv       exactly as downloaded, read-only, never edited
+    responses.csv       the ballots as downloaded, without their times; read-only
     result.txt
     result.html         the written result
     audit_report.html   the log rendered for a human, with the verification verdict
@@ -28,15 +28,14 @@ without talking to you or to Qualtrics.
 | `session.py` | One vote as a folder, plus the state machine that refuses out-of-order steps. |
 | `verify_audit.py` | Checks a finished record, without trusting it. Run by anyone, any time. |
 | `audit_report.py` | Renders the log as a readable page with the verdict at the top. |
-| `config.py` | The few defaults the app remembers between sessions — chiefly the name of the person who usually runs the ballots. |
+| `config.py` | The few defaults the app remembers between sessions: the folder for votes, the data centre, and whether the guide is shown. Never the operator's name. |
 
 ## Who ran the vote
 
 Every session names its operator, normally the department's administrative assistant. The
-name is **asked for once per session**, not built into the app: `config.py` remembers the
-last one and the app offers it as the pre-filled answer, but it is confirmed or corrected
-every time a session is created. A blank or one-character name is refused outright, because
-the record is worth nothing without it.
+name is **typed each time the program is used**, never filled in or remembered, so the
+record names whoever is actually at the keyboard. A blank or one-character name is refused
+outright, because the record is worth nothing without it.
 
 A vote often changes hands — the assistant builds the ballot and sends the invitations, and
 days later someone else closes it and counts. That is supported and recorded:
@@ -50,22 +49,27 @@ itself an entry. So the record shows who took which step rather than attributing
 vote to whoever started it, and `session.json` keeps the roster of everyone who touched it.
 The settings file lives per Windows user account (`%APPDATA%\\BallotApp\\config.json`), never
 in the session folders, so a shared drive of vote records carries no assumption about who ran
-them. Nothing secret is stored there.
+them. Nothing secret is stored there; the Qualtrics keys, if kept, are in the system's own
+secure store (the Mac's Keychain, Windows' Credential Manager), never in a file.
 
 ## The steps, and what cannot happen
 
 ```
-create → build → preflight → load_voters → open → invite → close → download → count → archive
-                                                                                  ↘ revote
+create → build → preflight → load_voters → open → invite → confirm_sent → close → download
+       → count → archive
+                ↘ revote (a nested vote of the same shape, when the result is tied)
+any step before close → abandon (deletes the vote from Qualtrics; the folder stays)
 ```
 
 The session stores which step it has reached and refuses to skip one. That means certain
 sequences are not merely discouraged but impossible to record:
 
 * nobody can be invited before the ballot has **passed** its preflight check
+* the ballot cannot be closed until Qualtrics reports every invitation sent
 * votes cannot be counted while the ballot is still open
 * a revote cannot be started unless the parent result was actually tied
-* the ballots can only be downloaded once; counting again uses the stored file
+* the invitations are sent once, and the ballots downloaded and counted once
+* nothing is deleted from Qualtrics at sealing unless the record verifies first
 
 A refused step is itself written to the log, so an attempt to go out of order leaves a trace.
 
@@ -132,15 +136,9 @@ ballots and then try to forge them eight ways:
 plus the deepest case: a result rewritten with the **entire chain recomputed** so it is
 internally perfect — caught only by the recount. The suite also checks every state-machine
 refusal, the revote nesting, the operator handover, and that secrets never reach the log.
-They write to a temporary settings file, so running them never changes what the app offers
-as the operator's name.
-
-## What is still to do
-
-* wire these into the app, replacing its ad-hoc archive step (needs the Qualtrics work)
-* (Done in 3.0.2, the other way round: the survey is shared with nobody, and sealing the
-  record deletes it from Qualtrics.)
+They write to a temporary settings file, so running them never changes the app's settings.
 
 ## Requirements
 
-Python 3.9 or later. Standard library only.
+Python 3.9 or later. The audit trail, the verifier and the report use the standard library
+only.

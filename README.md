@@ -24,8 +24,10 @@ cd faculty-vote
 python3 ballot_app.py
 ```
 
-Python 3.9 or later, with a working tkinter. Nothing else — no packages to install. To check
-a particular Python (opening a window is the real test; the import alone can succeed when
+Python 3.9 or later, with a working tkinter, and one package: `keyring`
+(`python3 -m pip install keyring`), which keeps the Qualtrics keys in the computer's secure
+store. Without it the program still runs, but the keys must be typed each time. To check a
+particular Python (opening a window is the real test; the import alone can succeed when
 Tcl/Tk cannot start):
 
 ```bash
@@ -47,12 +49,13 @@ folders fix it.
 ## Build a double-clickable app
 
 ```bash
-uv pip install --python ~/.venvs/faculty-vote/bin/python pyinstaller
+uv pip install --python ~/.venvs/faculty-vote/bin/python pyinstaller keyring
 ~/.venvs/faculty-vote/bin/python tools/build_installer.py --out dist
 ```
 
-(Any Python with a working tkinter and PyInstaller will do: the tool runs PyInstaller with
-the Python that runs it.)
+(Any Python 3.11 or later with a working tkinter, keyring and PyInstaller will do: the tool
+runs PyInstaller with the Python that runs it. The built program's self-test fails, and so
+the build, if it finds no secure store for the keys.)
 
 That makes a `.dmg` on a Mac and a setup program plus a portable zip on Windows. It cannot
 cross-build: the Windows installer must be made on Windows, the Mac one on a Mac — which is
@@ -68,14 +71,33 @@ Before the day, you need three things: the Qualtrics **client id and secret** fo
 service account, the **data centre** (`pdx1` for Ohio State), and a **list of eligible
 voters**: an Excel workbook (`.xlsx`) or a CSV file with an email column.
 
-The tabs are the vote, in order. A button is live only when its step is the one the
-procedure allows next — so the order cannot be got wrong.
+**The keys are typed once on each computer.** When the connection check passes, the program
+offers to keep the client id and secret in the computer's own secure store (the Mac's
+Keychain, Windows' Credential Manager), which opens them only to that user's login; after
+that they are filled in each time it starts. To use other keys, type them over and check
+the connection: it offers to put them in place of the kept ones. **Forget them…**, beside
+the secret, removes them. No key is built into the program: its installers are public, and
+anything inside them could be read out.
 
-**What is done, and what is next.** Under each tab's buttons a pale gold strip says what is
-still to do on the tab; when its tasks are complete, the strip turns green and a **Next**
-button beside it leads to the tab that follows (after a tie, the Revote tab; otherwise
-straight to Record). The line above the log names the step it reports: "Checking the ballot:
-finished."
+The tabs are the vote, in order. A button is live only when the procedure allows its step
+now — so the order cannot be got wrong.
+
+**What is done, and what is next.** Each tab's tasks are numbered buttons, in the order they
+are done: **light coral** until done, **light yellow** once done. A task that cannot be
+taken again is then switched off — the invitations are sent once, the ballots downloaded and
+counted once — while one that corrects something stays live: the voter list can be loaded
+again until the ballot opens. When a tab's tasks are complete, the program moves to the tab
+where the vote goes next (after a tie, the Revote tab; otherwise straight to Record), and a
+**Next** button beside the strip under the buttons does the same when you go back to look.
+Opening a vote already under way goes to the tab where it is waiting. The line above the log
+names the step it reports: "Checking the ballot: finished."
+
+**When a vote cannot go on** — its invitations did not all go out, or its ballot keeps
+failing its check — **Abandon this vote…** (on the Start tab; the program offers it when the
+invitations fail) deletes it from Qualtrics, the survey and every voter list it made, and
+records why. Its folder stays, as the record of what happened, and the window is cleared:
+the vote is begun again from scratch, in a new folder. A ballot that has closed is not
+abandoned: its ballots are counted and sealed.
 
 **The guide.** Every tab has **Guide me through this tab**: one step at a time, first what
 to prepare before the tab, then what to do on it, each marked done or "do this now" from the
@@ -91,16 +113,21 @@ account as the actor on everything. Then the credentials. Press **Check the conn
 before anything else.
 
 **Begin a new vote** asks for a folder. That folder is the vote: put the voter list in it
-beforehand if you like, and the ballots, result and record all land there too. Use a new,
-empty folder each time — the app refuses to start a second vote in a folder that already
-holds one.
+beforehand if you like, and the ballots, result and record all land there too. Use a new
+folder each time, empty or holding only its voter list: the app refuses to start a second
+vote in a folder that already holds one.
 
-**2 Build.** Creates the survey: a Yes/No/Abstain question per candidate and one ranking
-question, then invitation-only, one-vote-per-person, anonymous, and hidden from search
-engines. **Check the ballot** reads all of that back out of Qualtrics and confirms it item
+**2 Build.** Creates the survey: a Yes/No/Abstain question per candidate on the first page,
+then the ranking, a question for each place ("Your 1st choice", "Your 2nd choice", …), each
+on a page of its own. The 1st place offers the candidates and "No one"; each later place
+offers only those not yet ranked (Qualtrics' carry forward), so nobody can be ranked twice.
+None is required, so a voter ranks as many as they like. (Should a ballot still name a
+candidate in two places, its ranking is set aside; its offer votes still count.) Then
+invitation-only, one-vote-per-person, anonymous, and hidden from search engines. **Check
+the ballot** reads all of that back out of Qualtrics, pages included, and confirms it item
 by item. Nothing can be sent to a voter until this passes.
 
-**3 Voters.** Choose the list — the chooser opens in this vote's own folder. For a short
+**3 Voters.** **Choose the voter list…** — the chooser opens in this vote's own folder. For a short
 list, **Type the addresses instead…** takes them one per line, or pasted from an email's To
 line (`Ana Rivera <rivera.1234@osu.edu>; …`), and saves them as a file in the vote's folder.
 An Excel workbook is read from its first sheet; a CSV may be UTF-8 or what Excel on Windows
@@ -113,13 +140,18 @@ that is not a name.# address. Then load them. If any address is not, nothing is 
 list opens for you to correct, and the corrected list is saved in the vote's folder beside
 the list as supplied. The list is copied into the vote's folder as `voters.xlsx` or
 `voters.csv` and sealed along with everything else, so the record shows who was entitled to
-vote as well as how it went.
+vote as well as how it went. Until the ballot opens, a list can be loaded again to correct
+it; the one it replaces is deleted from Qualtrics.
 
 **4 Run.** Open the ballot, send the invitations (each voter gets a link that works once),
-then **Check they were sent**. The ballot can be closed only once Qualtrics reports every
-invitation sent and none failed, bounced, blocked or skipped. If one fails, the vote cannot go
-on: correct the voter list and begin again in a new folder. (Only the mailing's totals are
-read, never who was sent what.) Refresh the count as often as you like, and close the ballot.
+then **Check they were sent**. The ballot can be closed only once the invitations are sent
+and Qualtrics reports every one sent, none failed, bounced, blocked or skipped. If any did, the vote cannot go
+on (sending again would give the others a second link): abandon it and begin again. (Only the
+mailing's totals are read, never who was sent what.) Each vote's invitation names the vote and
+carries its ballot's reference and the time it was sent, because Qualtrics blocks an email
+identical to one it sent the same person in the last 12 hours: with one fixed text, a second
+vote or a revote to the same faculty the same day was blocked whole. Refresh the count as
+often as you like, and close the ballot.
 Every check and refresh is recorded, so the file shows what was known when.
 
 **5 Result.** Download the ballots — once. The times they were cast are taken out, the file
@@ -129,12 +161,24 @@ window and is written out in full.
 
 **6 Revote.** Only if candidates finish level on all three tests. The revote is a fresh
 ballot between just those candidates, recorded inside this vote's own folder, and runs
-through the same steps from the start.
+through the same steps from the start. Once the revote is sealed, the program returns to
+the first vote, to be sealed too. There is one revote at most: if it is still tied, its
+result says so, and the chair decides.
 
-**7 Record.** Seal it. This first deletes the vote from Qualtrics — the survey, with its
-responses and invitation records, and the voter list — then writes a list of every file with
-its fingerprint and verifies the whole thing. If Qualtrics cannot delete them, nothing is
-sealed, and sealing again retries.
+**7 Record.** Seal it. This first verifies the record in the vote's folder: the log is
+unbroken, the ballots are byte for byte as stored at the download, and counting them again
+gives the result. Only then does it delete the vote from Qualtrics (the survey, with its responses
+and invitation records, and the voter list), since Qualtrics holds the only other copy of
+the ballots. It then writes a list of every file with its fingerprint and verifies the whole
+thing again. If the record does not verify, nothing is deleted and nothing sealed. If
+Qualtrics cannot delete the vote, nothing is sealed, and sealing again retries.
+
+**When a vote is over** (sealed and verified, or abandoned), the program says where its
+folder is, then clears the window, as when it starts: no vote open, no name, an empty log,
+and nothing of the vote anywhere, not even the addresses typed in. The keys kept in the
+system's store are filled in again; nothing else carries over. The vote's folder is then the
+only place it can be found, and the next vote begins from scratch. (A revote's sealing
+returns to its first vote instead, as above; the window is cleared once that is sealed.)
 
 ### Anonymity
 
@@ -181,9 +225,9 @@ Hand someone that folder and they can check the vote without talking to you or t
 python3 verify_audit.py "path/to/Feb 2027 search"
 ```
 
-Seven checks, exit 0 or 1. Six confirm nothing has been altered. The seventh — the one that
-matters — counts the stored ballots again from scratch and compares the answer with what was
-reported at the time. A forger who rewrote the result and recomputed every hash in the chain
+Seven checks, exit 0 or 1. Checks 1 to 4 and 6 confirm nothing has been altered, and check
+7 that every action names who took it. Check 5 — the one that matters — counts the stored
+ballots again from scratch and compares the answer with what was reported at the time. A forger who rewrote the result and recomputed every hash in the chain
 would pass the others and fail that one.
 
 The folder lives on whichever machine runs the vote — normally a staff or chair laptop on
@@ -196,7 +240,7 @@ into a git repository.
 
 | File | What it is |
 |---|---|
-| `ballot_app.py` | The window. Only calls `votecontrol.py`. |
+| `ballot_app.py` | The window. Every step of the vote goes through `votecontrol.py`. |
 | `votecontrol.py` | The vote as a set of steps, with no window attached. |
 | `qualtrics.py` | Every Qualtrics call, each one written to the audit log. |
 | `session.py` | One vote as a folder, plus the state machine that refuses out-of-order steps. |
@@ -204,12 +248,13 @@ into a git repository.
 | `verify_audit.py` | Checks a finished record without trusting it. |
 | `audit_report.py` | Renders the log as a readable page. |
 | `config.py` | The few defaults remembered between runs. Nothing secret. |
+| `keystore.py` | The Qualtrics keys, kept in the system's secure store if the operator agrees. |
 | `tally.py` | The counting rule. |
 | `report.py` | The written result. |
 | `api_check.py` | Standalone Qualtrics access checker, for diagnosing permissions. |
 | `cleanup_tests.py` | Deletes leftover `API ACCESS TEST` surveys. |
 | `fake_qualtrics.py` | A stand-in Qualtrics, for the offline tests. |
-| `Vote_Tally.xlsx` | For counting a vote run by hand, if the app is not used. |
+| `Vote_Tally.xlsx` | For counting a vote run by hand, if the app is not used. Its own survey design (a head-to-head question per pair, up to five candidates); it cannot count the app's ballots. |
 | `guide.py` | Every word of the guide and the one-page Quick Guide. |
 | `textout.py` | Printed output in UTF-8 on every system (Windows needs telling). |
 | `version.py` | The one place the version is written. |

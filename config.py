@@ -2,13 +2,12 @@
 """
 config.py — the few things the app remembers between sessions.
 
-Only defaults live here: the name of the person who usually runs the ballots (the department
-administrative assistant), where session folders are kept, and which Qualtrics datacenter the
-account belongs to. Nothing secret is stored — credentials stay in the environment.
-
-A remembered name is a convenience, never an assertion. The app offers it as the pre-filled
-answer and the operator confirms or corrects it every time a session starts, because the
-audit record has to name the person actually at the keyboard.
+Only defaults live here: where vote folders are kept, which Qualtrics datacenter the account
+belongs to, and whether the guide is shown. Never the operator's name: it is typed each time,
+so the record names whoever is actually at the keyboard (an operator_name in an older
+settings file is ignored, and dropped the next time settings are saved). Nothing secret is
+stored here: the Qualtrics keys are kept, if the operator agrees, in the system's own secure
+store (keystore.py).
 
 Stored per Windows/macOS user account, not in the session folders, so a shared drive full of
 vote records carries no assumption about who ran them:
@@ -22,7 +21,7 @@ import os
 
 FILENAME = "config.json"
 #: guide is "on" or "off": whether the guide starts on each tab as it is reached.
-KEYS = ("operator_name", "sessions_root", "datacenter", "guide")
+KEYS = ("sessions_root", "datacenter", "guide")
 
 
 def app_dir():

@@ -19,19 +19,36 @@ request body is how 3.0.1's ranking question failed):
   voters, open, three ballots through the API, close, download, count, seal, verify), and
   the export's shape for those ballots, which Qualtrics marks "Imported". Not covered: the
   invitation email and the voting page, which only a person's test can show.
-- Not yet proven live: invitation_totals (GET /distributions/{id}?surveyId=…, added
-  8 December 2026). Its shape, a "stats" object of totals, is from community and
-  third-party sources, not a live call; only a real invitation can prove it.
+- Proven live by Sam's test with three voters, 14 December 2026 (from source, 3.1.0 before
+  the fix below): the invitation email and the voting page (all three voted);
+  invitation_totals (GET /distributions/{id}?surveyId=…: a "stats" object, "sent": 3); its
+  "blocked" total (a second vote to the same three people minutes later: "blocked": 3,
+  Qualtrics' rule against an identical email to the same address within 12 hours); the
+  download without times; and sealing's deletion of the survey and the contact list.
+- Not yet proven live: the per-mailing invitation text (votecontrol.invitation_html, 14
+  December 2026) that gets past that rule. Prove it with two votes to the same people
+  within an hour: the second's invitations must all be sent. Nor the ranking as one
+  multiple-choice question per place, each on its own page (place_question, set_pages, 14
+  December 2026), which replaced the Rank Order question that voters saw as drag-and-drop.
+  Proven: a multiple-choice question's definition (the offer questions'); the survey
+  definition's Blocks and SurveyFlow, which the check reads for the pages (seen in the 7
+  December dry run's record); and QuestionID in the answer to adding a question. Taken from
+  Qualtrics' own survey files but not yet sent to Qualtrics by this program: the carried
+  choices (DynamicChoices; CARRY) and the page break ({"Type": "Page Break"}). Taken from a
+  Qualtrics Community answer: Update Block with LibraryID. Unproven: an API-recorded ballot's
+  answer at a carried place (the source's choice number), and the export's label for it.
+  tools/live_dry_run.py proves all of these but the voting page; a person's test proves that.
 Where Qualtrics needs a retry (survey indexing lag on export) that is built in, because it
 is not an error, it is how the service behaves.
 
-Standard library only, so the app bundles cleanly on both Mac and Windows.
+Standard library only, so the client bundles cleanly on both Mac and Windows.
 """
 import base64
 import datetime
 import io
 import json
 import os
+import re
 import ssl
 import sys
 import time
@@ -92,7 +109,46 @@ SCOPES = [
 ]
 
 OFFER_MARK = "extending an offer to"
-RANK_MARK = "Rank the candidates"
+RANK_MARK = "Rank the candidates"           # the ranking's opening words, in either form
+#: The ranking is one question per place: "Your 1st choice", "Your 2nd choice", and so on,
+#: each at the very end of its question's text, which is how the count finds them.
+PLACE_RE = re.compile(r"Your (\d+)(?:st|nd|rd|th) choice\s*$")
+#: The last choice at the 1st place, carried to each later place until it is chosen: it
+#: leaves a place empty, and undoes a mistaken click.
+NO_ONE = "No one"
+#: Where each later place gets its choices: those the place before it showed and the voter
+#: did not choose (Qualtrics' carry forward of "Unselected Choices"). So a candidate chosen
+#: at one place is not offered at any later one. Each place has a page of its own, because
+#: Qualtrics works out carried choices when it sends a page. A carried choice keeps its
+#: source's number, with an "x" in front for each carry ("2", "x2", "xx2"), and the export
+#: gives its label, the candidate's name, as for any other choice. (The definition is that of
+#: Qualtrics' own survey files: DynamicChoices, with this Locator.)
+CARRY = "q://{}/ChoiceGroup/UnselectedChoices"
+
+
+def pages_of(definition):
+    """Each question's page in a survey definition, numbered from 0 in the order a voter sees
+    them: a block starts a new page, and so does a page break within one. Blocks are taken in
+    the survey flow's order (or as listed, if there is no flow); a question in no block that
+    is shown has no page."""
+    blocks = definition.get("Blocks") or {}
+    flow = [f.get("ID") for f in ((definition.get("SurveyFlow") or {}).get("Flow") or [])]
+    page, out = -1, {}
+    for bid in [b for b in flow if b in blocks] or list(blocks):
+        page += 1
+        for e in blocks[bid].get("BlockElements") or []:
+            if e.get("Type") == "Page Break":
+                page += 1
+            elif e.get("Type") == "Question":
+                out[e.get("QuestionID")] = page
+    return out
+
+
+def ordinal(k):
+    """1st, 2nd, 3rd, 4th, … 11th, 12th, 13th, … 21st."""
+    k = int(k)
+    end = "th" if 10 <= k % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(k % 10, "th")
+    return f"{k}{end}"
 
 
 class QualtricsError(Exception):
@@ -304,32 +360,51 @@ class Qualtrics:
             "Language": [],
         }
 
-    @staticmethod
-    def rank_question(names, tag="RANK"):
-        """Rank order as radio buttons (candidates against ranks), so a voter may leave a
-        candidate unranked.
+    #: What voters read before the first place. The ranking was one Rank Order question
+    #: until 14 December 2026; Qualtrics' new survey taking experience (every new survey's,
+    #: since 3 June 2026) shows that only as drag-and-drop, on which a voter ranks every
+    #: candidate or none, and records an untouched list as unanswered. One multiple-choice
+    #: question per place, each on its own page, lets a voter rank as few candidates as they
+    #: like, and never the same one twice.
+    RANK_INTRO = ("Rank the candidates in order of preference, one place per page, starting "
+                  "with your first choice. Each later page lists only the candidates you have "
+                  "not yet ranked. To rank fewer, leave the remaining places empty, or choose "
+                  "No one.")
 
-        Not drag-and-drop: drag-and-drop forces every candidate into an order, and the
-        procedure allows a voter to decline to rank someone. Proven live on 7 December 2026
-        by tools/probe_ranking.py: Qualtrics accepted this and stored it as sent. (3.0.1 sent
-        the "SAVR" selector with Answers, which a Rank Order question does not take; it was
-        refused with QMST_1, and nothing had sent it to Qualtrics before.)
-        """
-        choices = {str(i + 1): {"Display": n} for i, n in enumerate(names)}
-        return {
-            "QuestionText": ("Rank the candidates in order of preference (1 = most preferred). "
-                             "You may leave a candidate unranked."),
-            "DataExportTag": tag,
-            "QuestionType": "RO",
-            "Selector": "RB",
+    @staticmethod
+    def place_question(k, names, before=None):
+        """The k-th place in the ranking (k from 1): one candidate, or No one. Not required,
+        so a voter may leave it empty. Its text ends "Your <k-th> choice" (PLACE_RE), and
+        the first place's text begins with RANK_INTRO. The 1st place offers the candidates
+        and No one; each later place offers what the place before it (the question `before`)
+        showed and the voter did not choose (CARRY), so nobody can be chosen twice. Built
+        like the offer questions (multiple choice, one answer), whose definition Qualtrics
+        accepted live."""
+        label = f"Your {ordinal(k)} choice"
+        q = {
+            "QuestionText": f"{Qualtrics.RANK_INTRO}<br><br>{label}" if k == 1 else label,
+            "DataExportTag": f"PLACE{k}",
+            "QuestionType": "MC",
+            "Selector": "SAVR",
             "SubSelector": "TX",
             "Configuration": {"QuestionDescriptionOption": "UseText"},
-            "QuestionDescription": "Preference ranking",
-            "Choices": choices,
-            "ChoiceOrder": list(choices.keys()),
+            "QuestionDescription": f"Ranking: {ordinal(k)} choice",
+            "Choices": {},
+            "ChoiceOrder": [],
             "Validation": {"Settings": {"ForceResponse": "OFF", "Type": "None"}},
             "Language": [],
         }
+        if k == 1:
+            shown = list(names) + [NO_ONE]
+            q["Choices"] = {str(i + 1): {"Display": n} for i, n in enumerate(shown)}
+            q["ChoiceOrder"] = list(q["Choices"])
+        elif not before:
+            raise ValueError("a later place needs the question id of the place before it")
+        else:
+            q["DynamicChoices"] = {"DynamicType": "ChoiceGroup", "Type": "Dynamic",
+                                   "Locator": CARRY.format(before)}
+            q["DynamicChoicesData"] = []
+        return q
 
     SECURITY = {
         "SurveyProtection": "ByInvitation",      # only an invited link opens it
@@ -345,16 +420,55 @@ class Qualtrics:
         names = [n.strip() for n in names if n and n.strip()]
         if len(names) < 2:
             raise QualtricsError("A ballot needs at least two candidates.")
+        if any(n.lower() == NO_ONE.lower() for n in names):
+            raise QualtricsError(f"A candidate cannot be called {NO_ONE!r}: it is the "
+                                 f"ranking's choice for an empty place.")
         r = self.call("POST", "/survey-definitions",
                       {"SurveyName": title, "Language": "EN", "ProjectCategory": "CORE"})
         sid, block = r["SurveyID"], r["DefaultBlockID"]
-        for i, n in enumerate(names):
-            self.call("POST", f"/survey-definitions/{sid}/questions?blockId={block}",
-                      self.offer_question(n, f"OFFER{i + 1}"))
-        self.call("POST", f"/survey-definitions/{sid}/questions?blockId={block}",
-                  self.rank_question(names))
-        self.apply_security(sid)
+        add = f"/survey-definitions/{sid}/questions?blockId={block}"
+        try:
+            offers = [self.call("POST", add, self.offer_question(n, f"OFFER{i + 1}"))
+                      ["QuestionID"] for i, n in enumerate(names)]
+            places = []
+            for k in range(1, len(names) + 1):
+                q = self.place_question(k, names, before=places[-1] if places else None)
+                places.append(self.call("POST", add, q)["QuestionID"])
+            self.set_pages(sid, block, [offers] + [[p] for p in places])
+            self.apply_security(sid)
+        except Exception:
+            # A ballot only part built is of no use, and the vote's record never learns its
+            # id: delete it now rather than leave it in the account. If even that fails,
+            # tools/qualtrics_leftovers.py lists it.
+            try:
+                self.delete_survey(sid)
+            except QualtricsError:
+                pass
+            raise
         return sid
+
+    def set_pages(self, sid, block, pages):
+        """Lay the block out as these pages (each a list of question ids), with a page break
+        between each, through Qualtrics' Update Block. That needs the owner's library id,
+        which Qualtrics' own reading of a block leaves out; without it the service refuses
+        the BlockElements (Qualtrics Community, "Insert page break using Qualtrics Survey
+        API"). The block must hold exactly these questions already: none is added or lost."""
+        b = (self.call("GET", f"/survey-definitions/{sid}").get("Blocks") or {}).get(block)
+        if not b:
+            raise QualtricsError(f"Qualtrics did not show the ballot's block {block}.")
+        held = sorted(e.get("QuestionID") for e in b.get("BlockElements") or []
+                      if e.get("Type") == "Question")
+        if held != sorted(q for page in pages for q in page):
+            raise QualtricsError("The ballot's questions are not the ones just added to it.")
+        elements = []
+        for i, page in enumerate(pages):
+            if i:
+                elements.append({"Type": "Page Break"})
+            elements += [{"Type": "Question", "QuestionID": q} for q in page]
+        self.call("PUT", f"/survey-definitions/{sid}/blocks/{block}",
+                  {"Type": b.get("Type", "Default"),
+                   "Description": b.get("Description", "Default Question Block"),
+                   "ID": block, "LibraryID": self.library_id, "BlockElements": elements})
 
     def apply_security(self, sid):
         """Merge our settings into the account's defaults, then read them back."""
@@ -387,15 +501,18 @@ class Qualtrics:
             "The ballot is hidden from search engines",
             f"Qualtrics reports {o.get('NoIndex')!r}")
 
-        offers, ranks = [], []
+        offers, places, dragged = [], [], []
         for qid, q in qs.items():
             text = (q.get("QuestionText") or "").strip()
+            place = PLACE_RE.search(text)
             if q.get("QuestionType") == "MC" and OFFER_MARK in text:
                 offers.append((qid, q, text.split(OFFER_MARK, 1)[1].strip().rstrip("?").strip()))
+            elif q.get("QuestionType") == "MC" and place:
+                places.append((int(place.group(1)), qid, q))
             elif q.get("QuestionType") == "RO":
-                ranks.append((qid, q))
+                dragged.append(qid)
 
-        add(len(offers) >= 2, f"There is a Yes/No question for each candidate ({len(offers)})",
+        add(len(offers) >= 2, f"There is a Yes/No/Abstain question for each candidate ({len(offers)})",
             "every candidate needs one")
         for qid, q, name in offers:
             v = ((q.get("Validation") or {}).get("Settings") or {})
@@ -406,20 +523,42 @@ class Qualtrics:
             add(ch == ["yes", "no", "abstain"],
                 f"The question about {name} offers Yes, No and Abstain", f"{qid}: {ch}")
 
-        add(len(ranks) == 1, f"There is exactly one ranking question ({len(ranks)})", "")
-        for qid, q in ranks:
-            add(q.get("Selector") != "DND", "The ranking is not drag-and-drop",
-                "drag-and-drop would not let a voter leave a candidate unranked")
-            v = ((q.get("Validation") or {}).get("Settings") or {})
-            add(str(v.get("ForceResponse", "OFF")).upper() != "ON",
-                "The ranking may be left incomplete", f"{qid}")
-            add("rank" not in str(v.get("Type", "")).lower() and not v.get("MinChoices"),
-                "Voters need not rank every candidate", f"{qid}")
-            listed = sorted(str(c.get("Display")).strip()
-                            for c in (q.get("Choices") or {}).values())
-            want = sorted(n for _, _, n in offers)
-            add(listed == want, "The ranking lists exactly the same candidates",
-                f"{listed} against {want}")
+        names = [n for _, _, n in offers]
+        places.sort(key=lambda p: p[0])
+        add([k for k, _, _ in places] == list(range(1, len(names) + 1)),
+            f"The ranking has a question for each place, 1st to {ordinal(max(len(names), 1))}",
+            f"{len(places)} found for {len(names)} candidates")
+        add(not dragged, "The ranking is not a drag-and-drop question",
+            "on drag-and-drop a voter must rank every candidate or none")
+        add(places and all(q.get("Selector") == "SAVR" for _, _, q in places),
+            "Each place takes one candidate", ", ".join(qid for _, qid, _ in places))
+        add(places and all(str(((q.get("Validation") or {}).get("Settings") or {})
+                               .get("ForceResponse", "OFF")).upper() != "ON"
+                           for _, _, q in places),
+            "Each place may be left empty, so a voter need not rank every candidate", "")
+        first = [q for k, _, q in places if k == 1]
+        shown = sorted(str(c.get("Display")).strip()
+                       for c in ((first[0].get("Choices") or {}).values() if first else []))
+        add(first and shown == sorted(names + [NO_ONE]) and not first[0].get("DynamicChoices"),
+            f"The 1st place offers exactly the candidates, and {NO_ONE}", f"{shown}")
+        # A later place may hold no choice of its own (only carried ones, numbered "x…"):
+        # one of its own could offer a candidate already ranked.
+        wrong = [ordinal(k) for i, (k, _, q) in enumerate(places) if k > 1
+                 and not (i and (q.get("DynamicChoices") or {}).get("Locator")
+                          == CARRY.format(places[i - 1][1])
+                          and all(str(c).startswith("x") for c in q.get("Choices") or {}))]
+        add(len(places) > 1 and not wrong,
+            "Each later place offers only the candidates not yet ranked",
+            f"not so at the {', '.join(wrong)}" if wrong
+            else "each carries forward what the place before offered, less the one chosen")
+        page = pages_of(d)
+        at = [page.get(qid) for _, qid, _ in places]
+        before = [page.get(qid) for qid, _, _ in offers]
+        add(places and None not in at + before and max(before, default=-1) < at[0],
+            "The Yes/No questions come first, and the ranking starts on a new page", "")
+        add(places and None not in at and all(a < b for a, b in zip(at, at[1:])),
+            "Each place in the ranking has a page of its own, in order",
+            "a place sharing a page could still offer a candidate already chosen")
 
         if expected_names:
             found = sorted(n for _, _, n in offers)

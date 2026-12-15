@@ -46,8 +46,10 @@ def check_export(path, eligible=None):
 
     a = tally.analyze(names, ballots)
     if a["spoiled"]:
-        out.append(("note", f"{a['spoiled']} ballot(s) gave the same rank to two candidates. "
-                            "Their offer votes still count; their rankings do not."))
+        out.append(("note", f"{a['spoiled']} ballot(s) had a ranking that cannot be read as an "
+                            "order (the same candidate named in two places, or, in the older "
+                            "form, two candidates given the same rank). Their offer votes "
+                            "still count; their rankings do not."))
     blank = sum(1 for b in ballots
                 if not any((b.get(f"yes_{n}") or "").strip() for n in names))
     if blank:
@@ -77,11 +79,19 @@ def _decided_by(key, a, b):
     return "TIED on all three tests"
 
 
-def status_line(a):
-    """One sentence saying what the vote decided."""
+def status_line(a, revote=False):
+    """One sentence saying what the vote decided. revote: this is the revote, the only one
+    the procedure allows, so anything still tied goes to the chair."""
     if not a["qualified"]:
         return ("No candidate qualifies. The recommendation is that no offer be made; the chair "
                 "consults the dean on whether the search continues.")
+    if a["tied"] and revote:
+        g = a["tied"][0]
+        still = (" and ".join(g) + " are still tied on head-to-head wins, total head-to-head "
+                 "votes and Yes votes. The procedure allows one revote, so the chair decides.")
+        if a["order"][:len(g)] == g:
+            return "STILL TIED AFTER THE REVOTE: " + still
+        return "Top candidate decided. STILL TIED AFTER THE REVOTE: " + still
     if a["tied"]:
         g = a["tied"][0]
         if a["order"][:len(g)] == g:
@@ -102,8 +112,8 @@ def left_out_text(left_out):
 
 
 def build_report(path, eligible=None, title="Faculty candidate ballot", survey_id=None,
-                 checks=None):
-    """Returns (text, html) for a finished vote."""
+                 checks=None, revote=False):
+    """Returns (text, html) for a finished vote. revote: it is the revote (status_line)."""
     with open(path, newline="", encoding="utf-8-sig") as fh:
         names, ballots, left_out = tally.read_qualtrics_full(fh, quiet=True)
     a = tally.analyze(names, ballots)
@@ -145,7 +155,7 @@ def build_report(path, eligible=None, title="Faculty candidate ballot", survey_i
         if a["condorcet"]:
             L.append(f"  {a['condorcet'][0]} beats every other qualifying candidate head-to-head.")
     L.append("")
-    L.append("RESULT: " + status_line(a))
+    L.append("RESULT: " + status_line(a, revote))
     L.append("")
     L.append("Checks on the data")
     for level, msg in checks:
@@ -191,7 +201,7 @@ def build_report(path, eligible=None, title="Faculty candidate ballot", survey_i
 <h2>Support for an offer</h2><table><tr><th>Candidate</th><th>Yes</th><th>No</th><th>Abstain</th><th>Outcome</th></tr>{rows_a}</table>
 <h2>Head-to-head counts</h2><table><tr><th>Pair</th><th>First</th><th>Second</th><th>Winner</th><th>Counted?</th></tr>{rows_p}</table>
 {"<h2>Ranking of qualifying candidates</h2><table><tr><th>#</th><th>Candidate</th><th>H2H wins</th><th>H2H votes</th><th>Yes</th></tr>" + rows_r + "</table><ul>" + steps + "</ul>" if q else ""}
-<div class="result">{e(status_line(a))}</div>
+<div class="result">{e(status_line(a, revote))}</div>
 <h2>Checks on the data</h2><ul>{chk}</ul>
 <footer>{e(RULE)}</footer></body></html>"""
     return text, doc

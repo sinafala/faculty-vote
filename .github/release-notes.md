@@ -48,7 +48,10 @@ gh attestation verify FacultyVote-<version>-macos-arm64.dmg -R sinafala/faculty-
 
 ## Removing it
 
-**macOS:** drag the program from Applications to the Bin, and delete
+If the Qualtrics keys were kept on the computer, click **Forget them…** on the Start tab
+first: removing the program leaves them in the Keychain or the Credential Manager.
+
+**macOS:** drag the program from Applications to the Trash, and delete
 `~/Library/Application Support/BallotApp` if you want its remembered settings gone too.
 
 **Windows:** Settings › Apps › Faculty Vote › Uninstall. The uninstaller also removes

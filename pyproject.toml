@@ -1,7 +1,8 @@
 # pyproject.toml — Faculty Vote, the OSU Sociology faculty-candidate ballot
 #
-# The app uses only the Python standard library (tkinter, urllib, csv, json, zipfile,
-# hashlib), so there are no runtime dependencies. The build group (PyInstaller) is for
+# The app uses the Python standard library (tkinter, urllib, csv, json, zipfile, hashlib),
+# and one package: keyring, which keeps the Qualtrics keys in the computer's own secure store
+# (the Mac's Keychain, Windows' Credential Manager). The build group (PyInstaller) is for
 # packaging only.
 #
 # The environment lives OUTSIDE this folder, at ~/.venvs/faculty-vote: `venv-setup` in this
@@ -19,7 +20,7 @@ maintainers = [{ name = "Samuel J. Clark", email = "work@samclark.net" }]
 license = "PolyForm-Noncommercial-1.0.0"
 license-files = ["LICENSE.md", "NOTICE", "LICENSES/*"]
 requires-python = ">=3.9"
-dependencies = []
+dependencies = ["keyring>=25"]     # MIT; the Qualtrics keys, kept by the system
 
 [project.urls]
 Repository = "https://github.com/sinafala/faculty-vote"
@@ -39,7 +40,7 @@ groups = ["build"]
 [tool.setuptools]
 py-modules = ["ballot_app", "votecontrol", "qualtrics", "session", "audit",
               "audit_report", "verify_audit", "config", "tally", "report", "version",
-              "textout", "guide"]
+              "textout", "guide", "keystore"]
 
 [build-system]
 requires = ["setuptools>=77"]    # 77 for the SPDX licence expression above

@@ -15,12 +15,14 @@ Modes:
     badsecret   the token endpoint rejects the client
     mailslow    a mailing reports nothing sent at the first look, everything at the next
     bounce      a mailing reports one invitation bounced
+    nopages     Update Block is refused, so a ballot cannot be laid out in pages
 """
 import io
 import json
 import re
 import sys
 import threading
+import time
 import urllib.parse
 import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -33,7 +35,14 @@ STATE = {}
 def reset():
     STATE.clear()
     STATE.update({"surveys": {}, "lists": {}, "contacts": {}, "messages": {},
-                  "distributions": {}, "collabs": [], "export_hits": 0, "n": 0})
+                  "distributions": {}, "collabs": [], "export_hits": 0, "n": 0,
+                  "mailed": {}})
+
+
+#: Qualtrics blocks an email identical to one it sent the same address within this many
+#: seconds, even from another mailing (its Email Distribution Management page; Sam's test,
+#: 14 December 2026: a second vote to the same three people was "3 blocked").
+DUPLICATE_WINDOW = 12 * 3600
 
 
 reset()
@@ -61,10 +70,48 @@ RANK_SELECTORS = ("DND", "RB", "HR", "VR", "SB")
 API_STATUS = "Imported"
 
 
+#: The service account's user id, which is also its library's id.
+USER_ID = "UR_fake000000000"
+
+#: Carry forward, as Qualtrics' own survey files define it: a question whose DynamicChoices
+#: Locator is q://<source>/ChoiceGroup/<kind> takes its choices from the source question.
+CARRY_RE = re.compile(r"^q://(QID\d+)/ChoiceGroup/(SelectedChoices|UnselectedChoices|"
+                      r"DisplayedChoices|NotDisplayedChoices|AllChoices)$")
+
+
+def offered(s, qid, values):
+    """What the voting page shows at question qid of survey s, given the answers on the pages
+    before (values: question id -> the choice number chosen there), as (number, label) pairs.
+    A carried choice keeps its source's number, with an "x" in front; an answer to it is
+    recorded as the source's number. Only "Unselected Choices" is modelled: the choices the
+    source showed, less the one chosen there."""
+    q = s["questions"][qid]
+    dc = q.get("DynamicChoices")
+    if not dc:
+        return [(cid, q["Choices"][cid]["Display"]) for cid in q.get("ChoiceOrder") or []]
+    src, kind = CARRY_RE.match(dc["Locator"]).groups()
+    if kind != "UnselectedChoices":
+        raise NotImplementedError(kind)
+    chosen = str(values.get(src, "")).lstrip("x")
+    return [("x" + cid, label) for cid, label in offered(s, src, values)
+            if cid.lstrip("x") != chosen]
+
+
+def label(s, qid, value):
+    """The export's label for an answer: a carried choice's is its source's."""
+    q = s["questions"][qid]
+    while q.get("DynamicChoices"):
+        q = s["questions"][CARRY_RE.match(q["DynamicChoices"]["Locator"]).group(1)]
+    return q["Choices"][str(value).lstrip("x")]["Display"]
+
+
 def export_from(s):
     """The CSV export Qualtrics gives (labels, three header rows) for ballots recorded through
-    the API: a column per Yes/No question (its label), and one per candidate for the ranking
-    (the rank, blank when unranked), headed '<question> - <candidate>'."""
+    the API: a column per multiple-choice question, holding the label chosen (Yes/No/Abstain
+    for an offer, a candidate or No one for a place in the ranking, a carried choice's label
+    being its source's; blank if unanswered); and
+    for an older Rank Order question one per candidate (the rank, blank when unranked),
+    headed '<question> - <candidate>'."""
     import csv
     cols, text, ids = [], [], []
     for qid, q in s["questions"].items():
@@ -92,7 +139,7 @@ def export_from(s):
             q = s["questions"][qid]
             if cid is None:
                 choice = v.get(qid)
-                row.append(q["Choices"][str(choice)]["Display"] if choice else "")
+                row.append(label(s, qid, choice) if choice else "")
             else:
                 rank = v.get(f"{qid}_{cid}")
                 row.append(str(rank) if rank else "")
@@ -100,9 +147,18 @@ def export_from(s):
     return out.getvalue()
 
 
-def question_problems(q):
+def question_problems(q, survey=None):
     """The validation errors Qualtrics would give for a question definition ([] if none)."""
     out = []
+    dc = q.get("DynamicChoices")
+    if dc is not None:
+        m = CARRY_RE.match(str(dc.get("Locator", "")))
+        if not m or dc.get("DynamicType") != "ChoiceGroup" or dc.get("Type") != "Dynamic":
+            out.append({"Element": "Question.MC", "Field": "DynamicChoices",
+                        "Value": dc, "Description": "Invalid DynamicChoices"})
+        elif survey is not None and m.group(1) not in survey["questions"]:
+            out.append({"Element": "Question.MC", "Field": "DynamicChoices",
+                        "Value": dc, "Description": f"No question {m.group(1)}"})
     if q.get("QuestionType") == "RO":
         if q.get("Selector") not in RANK_SELECTORS:
             out.append({"Element": "Question.RO", "Field": "Selector", "Value": q.get("Selector"),
@@ -159,28 +215,37 @@ class H(BaseHTTPRequestHandler):
             return self._send(401, err("AUTH_1", "Unauthorized"))
 
         if p == "/API/v3/survey-definitions":
-            sid = nid("SV")
+            sid, bid = nid("SV"), nid("BL")
             STATE["surveys"][sid] = {"name": body.get("SurveyName"), "questions": {},
+                                     "blocks": {bid: {"Type": "Default",
+                                                      "Description": "Default Question Block",
+                                                      "ID": bid, "BlockElements": []}},
+                                     "trash": nid("BL"),
                                      "options": {"SurveyProtection": "PublicSurvey",
                                                  "BallotBoxStuffingPrevention": "false",
                                                  "AnonymizeResponse": "No", "NoIndex": "Yes",
                                                  "SaveAndContinue": "true"},
                                      "active": False, "finished": 0, "test": 0}
-            return self._send(200, {"result": {"SurveyID": sid,
-                                               "DefaultBlockID": nid("BL")}})
+            return self._send(200, {"result": {"SurveyID": sid, "DefaultBlockID": bid}})
 
         m = re.match(r"^/API/v3/survey-definitions/([^/]+)/questions$", p)
         if m:
             s = STATE["surveys"].get(m.group(1))
             if s is None:
                 return self._send(404, err("RTE_3", "Survey not found", "404 - Not Found"))
-            problems = question_problems(body)
+            block = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get(
+                "blockId", [""])[0]
+            problems = question_problems(body, s)
+            if block not in s["blocks"]:
+                problems.append({"Element": "Question", "Field": "blockId", "Value": block,
+                                 "Description": "No such block"})
             if problems:                              # as the real service answers (QMST_1)
                 return self._send(400, {"meta": {"httpStatus": "400 - Bad Request", "error": {
                     "errorCode": "QMST_1", "errorMessage": "The request was invalid.",
                     "validationErrors": problems}}})
             qid = f"QID{len(s['questions']) + 1}"
             s["questions"][qid] = body
+            s["blocks"][block]["BlockElements"].append({"Type": "Question", "QuestionID": qid})
             return self._send(200, {"result": {"QuestionID": qid}})
 
         m = re.match(r"^/API/v3/surveys/([^/]+)/responses$", p)
@@ -228,7 +293,21 @@ class H(BaseHTTPRequestHandler):
 
         if p == "/API/v3/distributions":
             did = nid("EMD")
-            STATE["distributions"][did] = {**body, "checks": 0}
+            # Sent or blocked, contact by contact, as Qualtrics decides when it mails: an
+            # identical message to the same address within 12 hours is blocked.
+            text = (STATE["messages"].get(body.get("message", {}).get("messageId"), {})
+                    .get("messages", {}).get("en", ""))
+            sent = blocked = 0
+            now = time.time()
+            for c in STATE["contacts"].get(body.get("recipients", {}).get("mailingListId"), []):
+                key = ((c.get("email") or "").lower(), text)
+                if now - STATE["mailed"].get(key, -DUPLICATE_WINDOW) < DUPLICATE_WINDOW:
+                    blocked += 1
+                else:
+                    sent += 1
+                    STATE["mailed"][key] = now
+            STATE["distributions"][did] = {**body, "checks": 0, "sent": sent,
+                                           "blocked": blocked}
             return self._send(200, {"result": {"id": did}})
 
         m = re.match(r"^/API/v3/surveys/([^/]+)/permissions/collaborations$", p)
@@ -245,7 +324,7 @@ class H(BaseHTTPRequestHandler):
 
         if p == "/API/v3/whoami":
             return self._send(200, {"result": {
-                "userId": "UR_fake000000000", "brandId": "osu", "datacenter": "pdx1",
+                "userId": USER_ID, "brandId": "osu", "datacenter": "pdx1",
                 "email": "ASC-SOC-Qualtrics@osu.edu",
                 "userName": "asc-soc-qualtrics@osu.edu#osu"}})
 
@@ -265,9 +344,8 @@ class H(BaseHTTPRequestHandler):
             if sid != d["surveyLink"]["surveyId"]:  # Qualtrics needs the survey to find it
                 return self._send(400, err("RTE_2", "surveyId is required", "400 - Bad Request"))
             d["checks"] += 1
-            n = len(STATE["contacts"].get(d["recipients"]["mailingListId"], []))
-            stats = {"sent": n, "failed": 0, "started": 0, "bounced": 0, "opened": 0,
-                     "skipped": 0, "finished": 0, "complaints": 0, "blocked": 0}
+            stats = {"sent": d["sent"], "failed": 0, "started": 0, "bounced": 0, "opened": 0,
+                     "skipped": 0, "finished": 0, "complaints": 0, "blocked": d["blocked"]}
             if MODE == "mailslow" and d["checks"] == 1:   # still sending, at the first look
                 stats["sent"] = 0
             if MODE == "bounce":                  # one address bounced
@@ -299,8 +377,18 @@ class H(BaseHTTPRequestHandler):
             s = STATE["surveys"].get(m.group(1))
             if s is None:
                 return self._send(404, err("RTE_3", "Survey not found", "404 - Not Found"))
+            # As the live service gives it (the dry run's record, 7 December 2026): the
+            # blocks, with an empty Trash block, and the survey flow.
+            blocks = json.loads(json.dumps(s["blocks"]))
+            blocks[s["trash"]] = {"Type": "Trash", "Description": "Trash / Unused Questions",
+                                  "ID": s["trash"]}
+            flow = [{"ID": b, "Type": "Block", "FlowID": f"FL_{i + 2}"}
+                    for i, b in enumerate(s["blocks"])]
             return self._send(200, {"result": {"SurveyName": s["name"],
                                                "Questions": s["questions"],
+                                               "Blocks": blocks,
+                                               "SurveyFlow": {"Flow": flow, "FlowID": "FL_1",
+                                                              "Type": "Root"},
                                                "SurveyOptions": dict(s["options"])}})
 
         m = re.match(r"^/API/v3/surveys/([^/]+)/export-responses/([^/]+)/file$", p)
@@ -350,6 +438,26 @@ class H(BaseHTTPRequestHandler):
             if s is None:
                 return self._send(404, err("RTE_3", "Survey not found", "404 - Not Found"))
             s["options"].update(body)
+            return self._send(200, {"meta": {"httpStatus": "200 - OK"}})
+
+        m = re.match(r"^/API/v3/survey-definitions/([^/]+)/blocks/([^/]+)$", p)
+        if m:                                     # Update Block: how pages are laid out
+            s = STATE["surveys"].get(m.group(1))
+            if s is None or m.group(2) not in s["blocks"]:
+                return self._send(404, err("RTE_3", "Not found", "404 - Not Found"))
+            els = body.get("BlockElements")
+            # The live service refuses it without the owner's library id, and says only
+            # this (Qualtrics Community, "Insert page break using Qualtrics Survey API").
+            good = (MODE != "nopages" and body.get("LibraryID") == USER_ID
+                    and body.get("ID") == m.group(2) and body.get("Type")
+                    and isinstance(els, list)
+                    and all(e.get("Type") == "Page Break"
+                            or (e.get("Type") == "Question"
+                                and e.get("QuestionID") in s["questions"]) for e in els))
+            if not good:
+                return self._send(400, err("QMST_1", "Invalid request. Missing or invalid "
+                                           "parameter BlockElements.", "400 - Bad Request"))
+            s["blocks"][m.group(2)]["BlockElements"] = [dict(e) for e in els]
             return self._send(200, {"meta": {"httpStatus": "200 - OK"}})
 
         m = re.match(r"^/API/v3/surveys/([^/]+)$", p)

@@ -56,8 +56,9 @@ against a stand-in for Apple.
 That self-test is the step worth keeping. It is what catches a module PyInstaller failed to
 collect: the window would open and then fail at the moment someone counted a ballot.
 
-It needs PyInstaller, which it runs with the Python that runs it: on the Mac the
-environment's build group supplies it, and CI installs it itself. On Windows it also needs
+It needs PyInstaller and keyring, which it runs with the Python that runs it: on the Mac
+the environment supplies both (from `pyproject.toml`), and CI installs both from
+`pyproject.toml`. On Windows it also needs
 Inno Setup. That Python must be able to open a window:
 `$PY -c "import tkinter; tkinter.Tk().destroy(); print('ok')"`. A uv venv can do so only
 once `venv-setup` has linked its base Python's Tcl/Tk into it. Built from the venv on 7
@@ -180,5 +181,5 @@ start it without Sam saying so.
 - [x] An app-specific password, the `.p12`, and `tools/apple_secrets.sh` run (7 December 2026)
 - [x] A rehearsal run before the first real tag (7 December 2026)
 - [x] A whole vote through the program against live Qualtrics: `tools/live_dry_run.py`,
-      7 December 2026, all steps; the invitation email and the voting page are left to a
-      person's test
+      7 December 2026, all steps; the invitation email and the voting page were proven by
+      Sam's test with three voters, 14 December 2026

@@ -288,6 +288,20 @@ def _codesign(identity: str) -> list[str]:
     return ["codesign", "--force", "--options", "runtime", "--timestamp", "--sign", identity]
 
 
+def sign_ad_hoc(app: Path) -> None:
+    """Sign an unsigned build ad hoc, again, and verify it strictly.
+
+    PyInstaller signs the bundle ad hoc, but stamping the version into Info.plist afterwards
+    breaks that signature, and macOS then refuses the program the Keychain ("Security Auth
+    Failure: make sure executable is signed with codesign util"), so the Qualtrics keys
+    could not be kept (Sam's test of the local build, 14 December 2026). A Developer ID
+    build is signed after the stamp, so it never had this fault."""
+    subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app)], check=True,
+                   capture_output=True)
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app)],
+                   check=True)
+
+
 def sign_app(app: Path, identity: str) -> int:
     """Sign inside out, then verify the whole bundle strictly. No --deep: it is unreliable."""
     files = signing_order(app)
@@ -430,7 +444,8 @@ MAC_README_SIGNED = """\
 
 The program talks to Qualtrics and to nothing else. Each vote's folder is chosen by whoever
 runs it; the program keeps nothing anywhere else except the few settings in
-~/Library/Application Support/BallotApp, which hold no credentials.
+~/Library/Application Support/BallotApp, which hold no credentials, and, if you agree, the
+Qualtrics keys in your Keychain (Forget them… on the Start tab removes them).
 """
 
 MAC_README_UNSIGNED = """\
@@ -556,6 +571,9 @@ def main(argv=None) -> int:
         print(f"signing with {signing.identity} (from {signing.identity_from})")
         signed_files = sign_app(folder, signing.identity)
         print(f"signed {signed_files} file(s) inside the bundle, then the bundle itself.")
+    elif sys.platform == "darwin":
+        sign_ad_hoc(folder)
+        print("signed ad hoc (no Developer ID), after the version stamp; the signature verifies.")
 
     self_test = run_self_test(program, out)
 

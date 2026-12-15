@@ -2,8 +2,8 @@
 """
 ballot_app.py — the whole faculty-candidate vote in one window.
 
-Tabs follow the order of the vote, and a button is only live when its step is the one the
-procedure allows next. That is not politeness: the record is built so that a vote counted
+Tabs follow the order of the vote, and a button is live only when the procedure allows its
+step now. That is not politeness: the record is built so that a vote counted
 before it closed, or invitations sent before the ballot was checked, cannot be written down,
 because they cannot happen.
 
@@ -12,7 +12,7 @@ because they cannot happen.
     3 Voters    load the eligible faculty
     4 Run       open it, invite them, watch the count, close it
     5 Result    download the ballots, count them, read the result
-    6 Revote    if two candidates are level, run the tie-break
+    6 Revote    if two or more candidates are level, run the tie-break
     7 Record    seal the record and verify it
 
 Everything that happens is written to a tamper-evident log inside the vote's own folder.
@@ -30,11 +30,12 @@ import webbrowser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter import font as tkfont
 
 import config
 import guide as guide_mod
+import keystore
 import session as session_mod
 import votecontrol
 from qualtrics import QualtricsError
@@ -42,6 +43,12 @@ from session import StepError
 from votecontrol import VoteRun
 
 APP = "Faculty candidate vote"
+#: Each state a vote can be in, as the window says it.
+STATE_WORDS = {"created": "begun", "built": "ballot built", "preflighted": "ballot checked",
+               "voters_loaded": "voters loaded", "open": "ballot open",
+               "invited": "invitations sent", "closed": "ballot closed",
+               "downloaded": "ballots downloaded", "counted": "counted", "archived": "sealed",
+               "abandoned": "abandoned"}
 MONO = ("Menlo", 11) if sys.platform == "darwin" else ("Consolas", 10)
 
 
@@ -50,11 +57,16 @@ def mono():
     box): a point smaller than the window's ordinary text, all the same."""
     return (MONO[0], max(font()[1] - 1, 9))
 MAXC = 6
-#: The strip under each tab's buttons, as (fill, edge): pale gold while the tab has tasks
-#: still to do, pale green once they are done, grey when it has none at present. Kept pale,
-#: so the strip informs without outshouting the buttons. (The words say it too.)
-STRIP = {"todo": ("#fcf3d4", "#dcb54a"), "done": ("#e4f4e8", "#79c38f"),
+#: A task's button, by where its task stands, as (fill, edge, fill under the pointer): light
+#: coral while it is still to do, light yellow once it is done (Sam, 14 December 2026).
+TASK = {"todo": ("#f8c8ba", "#d88a74", "#f3b5a3"),
+        "done": ("#fbefb0", "#cdb24c", "#f6e38c")}
+#: The strip under each tab's buttons, as (fill, edge): the same colours, paler, while the
+#: tab has tasks still to do and once they are done; grey when it has none at present.
+STRIP = {"todo": ("#fdebe5", "#e3a593"), "done": ("#fdf8dc", "#d8c578"),
          "idle": ("#f2f2f2", "#cfcfcf")}
+#: The ink on those colours: set by hand, so it reads in light and dark mode alike.
+INK, GREYED = "#222222", "#8f8f8f"
 
 
 def font(more=0, bold=False):
@@ -107,6 +119,8 @@ class App:
         self.guide_each = tk.BooleanVar(value=config.get("guide", "on") != "off")
         self.typed_voters = ""                # what was last typed into the voter-list box
         self.connected = False                # the credentials have been checked this session
+        self.kept = None                      # the keys kept in the system's store, if any
+        self.keep_declined = None             # keys the operator chose not to keep
         self.step_name = ""                   # the step last started, for the line by the log
         self.strips, self.next_btns = {}, {}
         self.fields = {}
@@ -186,8 +200,17 @@ class App:
         ttk.Checkbutton(bar, text="Show the guide", variable=self.guide_each,
                         command=self.guide_switched).pack(side="right", padx=12)
 
-        self.say("Enter your name and the Qualtrics credentials on the Start tab, then "
-                 "either begin a new vote or open one already under way.")
+        self.load_kept_keys()
+        for var in (self.client_id, self.secret):
+            var.trace_add("write", lambda *_: self.show_key_status())
+        self.show_key_status()
+        if self.kept and (self.client_id.get(), self.secret.get()) == self.kept:
+            self.say(f"The Qualtrics keys were filled in from {keystore.where()}. Enter your "
+                     f"name on the Start tab, then either begin a new vote or open one "
+                     f"already under way.")
+        else:
+            self.say("Enter your name and the Qualtrics credentials on the Start tab, then "
+                     "either begin a new vote or open one already under way.")
         import qualtrics as qualtrics_mod
         if not qualtrics_mod.certificates_found():
             self.say("WARNING: this computer offers the program no trusted certificate "
@@ -235,11 +258,12 @@ class App:
                 row=r * 2 + 1, column=1, columnspan=2, sticky="w", pady=(0, 4))
         return e
 
-    def button(self, parent, key, text, cmd, step=None, side="left"):
-        """A button of the window. (What is still to do is said by the strip under a tab's
-        buttons, not by colouring the buttons themselves.)"""
-        b = ttk.Button(parent, text=text, command=cmd)
-        b.pack(side=side, padx=(0, 8), pady=6)
+    def button(self, parent, key, text, cmd, step=None, side="left", number=None):
+        """A button of the window. A tab's tasks are numbered, in the order they are done,
+        and coloured by where they stand (TaskButton); its other buttons are plain."""
+        b = TaskButton(parent, number, text, cmd) if number else \
+            ttk.Button(parent, text=text, command=cmd)
+        b.pack(side=side, padx=(0, 8) if side == "left" else (8, 0), pady=6)
         self.buttons[key] = (b, step)
         return b
 
@@ -328,23 +352,29 @@ class App:
         g = self.grid(t)
         self.field(g, 0, "Your name", self.operator, key="operator")
         self.field(g, 1, "Qualtrics client id", self.client_id, key="client_id")
-        self.field(g, 2, "Qualtrics client secret", self.secret, show="•",
-                   hint="held in this window only, never written to disk", key="secret")
+        self.field(g, 2, "Qualtrics client secret", self.secret, show="•", key="secret")
+        self.key_note = ttk.Label(g, text="")
+        self.key_note.grid(row=4, column=2, sticky="w", padx=(4, 0))
+        self.forget_btn = ttk.Button(g, text="Forget them…", command=self.do_forget_keys)
+        self.forget_btn.grid(row=4, column=3, sticky="w", padx=(6, 0))
         self.field(g, 3, "Data centre", self.datacenter, hint="pdx1 for Ohio State",
                    key="datacenter")
 
         bar = ttk.Frame(t)
         bar.pack(fill="x", pady=(10, 0))
-        self.button(bar, "check", "Check the connection", self.do_check)
-        self.button(bar, "new", "Begin a new vote…", self.do_new)
+        self.button(bar, "check", "Check the connection", self.do_check, number=1)
+        self.button(bar, "new", "Begin a new vote…", self.do_new, number=2)
         self.button(bar, "open", "Open a vote already under way…", self.do_open)
+        self.button(bar, "abandon", "Abandon this vote…", self.do_abandon, side="right")
         self.strip(t, "start")
 
     def build_build(self):
         t = self.tabs["build"]
         self.head(t, "Build the ballot")
         self.body(t, "This creates the survey in Qualtrics with a Yes/No/Abstain question for "
-                     "each candidate and one ranking question, then applies the security "
+                     "each candidate and a ranking question for each place (1st choice, 2nd "
+                     "choice, …), each on a page of its own that lists only the candidates "
+                     "not yet ranked, then applies the security "
                      "settings: invitation only, one vote per person, anonymous, and hidden "
                      "from search engines. The check afterwards reads the survey back out of "
                      "Qualtrics and confirms each of those, one at a time. Nothing is sent to "
@@ -354,8 +384,10 @@ class App:
         self.cand_lbl.pack(anchor="w", pady=(0, 8))
         bar = ttk.Frame(t)
         bar.pack(fill="x")
-        self.button(bar, "build", "Create the ballot in Qualtrics", self.do_build, "build")
-        self.button(bar, "preflight", "Check the ballot", self.do_preflight, "preflight")
+        self.button(bar, "build", "Create the ballot in Qualtrics", self.do_build, "build",
+                    number=1)
+        self.button(bar, "preflight", "Check the ballot", self.do_preflight, "preflight",
+                    number=2)
         self.strip(t, "build")
         self.checks = tk.Text(t, height=6, wrap="word", font=mono())
         self.checks.pack(fill="both", expand=True, pady=(10, 0))
@@ -370,34 +402,37 @@ class App:
                      "dropped. The list is loaded into a contact list of its own, used for "
                      "this vote only.")
         g = self.grid(t)
-        self.field(g, 0, "Voter list", self.voters_path, button="Choose…", cmd=self.pick_voters,
-                   key="voters_path")
+        self.field(g, 0, "Voter list", self.voters_path, key="voters_path")
         bar = ttk.Frame(t)
         bar.pack(fill="x", pady=(8, 0))
+        self.button(bar, "choose", "Choose the voter list…", self.pick_voters, number=1)
         self.button(bar, "typevoters", "Type the addresses instead…", self.do_type_voters)
         self.button(bar, "preview", "Look at the file first", self.do_preview)
         self.button(bar, "loadvoters", "Load them into Qualtrics", self.do_load_voters,
-                    "load_voters")
+                    "load_voters", number=2)
         self.strip(t, "voters")
 
     def build_run(self):
         t = self.tabs["run"]
         self.head(t, "Run the vote")
-        self.body(t, "Opening the ballot makes it live. Each voter is then emailed a link of "
-                     "their own, which works once. While the vote is running you can refresh "
-                     "the count at any time; every refresh is written to the record, so the "
-                     "file shows what was known when.")
+        self.body(t, "Opening the ballot makes it live, but nobody has a link until you send "
+                     "the invitations: each voter is then emailed a link of their own, which "
+                     "works once. Then check they were sent: the ballot can be closed only "
+                     "once Qualtrics reports every invitation sent. While the vote "
+                     "is running you can refresh the count at any time; every refresh is "
+                     "written to the record, so the file shows what was known when.")
         g = self.grid(t)
         self.field(g, 0, "Invitation subject", self.subject, key="subject")
         self.field(g, 1, "From name", self.from_name, key="from_name")
         bar = ttk.Frame(t)
         bar.pack(fill="x", pady=(8, 0))
-        self.button(bar, "open_ballot", "Open the ballot", self.do_open_ballot, "open")
-        self.button(bar, "invite", "Send the invitations", self.do_invite, "invite")
+        self.button(bar, "open_ballot", "Open the ballot", self.do_open_ballot, "open",
+                    number=1)
+        self.button(bar, "invite", "Send the invitations", self.do_invite, "invite", number=2)
         self.button(bar, "checksent", "Check they were sent", self.do_check_sent,
-                    "confirm_sent")
+                    "confirm_sent", number=3)
+        self.button(bar, "close", "Close the ballot", self.do_close, "close", number=4)
         self.button(bar, "progress", "Refresh the count", self.do_progress)
-        self.button(bar, "close", "Close the ballot", self.do_close, "close")
         self.strip(t, "run")
         self.count_lbl = ttk.Label(t, text="", font=font(7, bold=True))
         self.count_lbl.pack(anchor="w", pady=(16, 2))
@@ -414,9 +449,10 @@ class App:
                      "the rule the faculty adopted and writes the result out in full.")
         bar = ttk.Frame(t)
         bar.pack(fill="x")
-        self.button(bar, "download", "Download the ballots", self.do_download, "download")
+        self.button(bar, "download", "Download the ballots", self.do_download, "download",
+                    number=1)
+        self.button(bar, "count", "Count them", self.do_count, "count", number=2)
         self.button(bar, "checkdata", "Look them over", self.do_check_data)
-        self.button(bar, "count", "Count them", self.do_count, "count")
         self.button(bar, "openreport", "Open the written result", self.do_open_result)
         self.strip(t, "result")
         self.result_txt = tk.Text(t, height=6, wrap="word", font=mono())
@@ -434,23 +470,24 @@ class App:
         self.revote_lbl.pack(anchor="w", pady=(0, 10))
         bar = ttk.Frame(t)
         bar.pack(fill="x")
-        self.button(bar, "revote", "Start the revote", self.do_revote, "revote")
+        self.button(bar, "revote", "Start the revote", self.do_revote, "revote", number=1)
         self.strip(t, "revote")
 
     def build_record(self):
         t = self.tabs["rec"]
         self.head(t, "The record")
-        self.body(t, "Sealing first deletes the vote from Qualtrics: the ballot (the survey, "
-                     "with its responses and invitation records) and the voter list. The "
-                     "ballots are kept here, in this vote's folder. It then writes a list of "
-                     "every file with its fingerprint, and checks the whole record: that "
-                     "nothing has been altered since it was written, that the steps were taken "
-                     "in a legal order, that the ballots are untouched, and — the one that "
-                     "matters — that counting them again from scratch gives the result that "
-                     "was reported.")
+        self.body(t, "Sealing first checks the record in this folder: that nothing has been "
+                     "altered since it was written, that the steps were taken in a legal "
+                     "order, that the ballots are untouched, and — the one that matters — "
+                     "that counting them again from scratch gives the result that was "
+                     "reported. Only if it verifies does it delete the vote from Qualtrics: "
+                     "the ballot (the survey, with its responses and invitation records) and "
+                     "the voter list. The ballots are kept here. It then writes a list of "
+                     "every file with its fingerprint, and checks the whole record again.")
         bar = ttk.Frame(t)
         bar.pack(fill="x")
-        self.button(bar, "archive", "Seal and verify the record", self.do_archive, "archive")
+        self.button(bar, "archive", "Seal and verify the record", self.do_archive, "archive",
+                    number=1)
         self.button(bar, "openaudit", "Open the audit report", self.do_open_audit)
         self.button(bar, "openfolder", "Show the folder", self.do_open_folder)
         self.strip(t, "rec")
@@ -458,17 +495,42 @@ class App:
         self.rec_txt.pack(fill="both", expand=True, pady=(10, 0))
 
     # -------------------------------------------------------------- the engine
-    def refresh(self):
-        """Light up exactly the buttons the procedure allows next, and say what that is."""
+    def live_now(self, key, step):
+        """Whether a button may be used now. A task's button is live while its step is
+        allowed: not before the steps it follows, and not again once done, unless doing it
+        again corrects something (the voter list, until the ballot opens). session.can()
+        decides, so the window cannot offer what the record would refuse."""
         r = self.run
+        if key in ("check", "new", "open"):
+            return True
+        if r is None:
+            return False
+        if step:
+            return r.can(step)[0]
+        if key in ("choose", "typevoters", "preview"):    # the list, until it is in use
+            return r.can("load_voters")[0]
+        if key == "progress":
+            return r.state in ("open", "invited")
+        if key == "checkdata":
+            return r.state in ("downloaded", "counted", "archived")
+        if key == "openreport":
+            return bool(r.s.meta.get("result"))
+        if key == "openaudit":
+            return os.path.exists(os.path.join(r.folder, "audit_report.html"))
+        if key == "abandon":
+            return r.can("abandon")[0]
+        return True
+
+    def refresh(self):
+        """Light up exactly the buttons the procedure allows now, colour each task by where
+        it stands, and say what comes next."""
+        r = self.run
+        facts = self.flow_facts()
         for key, (btn, step) in self.buttons.items():
-            if step is None:
-                on = r is not None or key in ("check", "new", "open")
-            elif r is None:
-                on = False
-            else:
-                on = r.can(step)[0]
+            on = self.live_now(key, step)
             btn.state(["!disabled"] if (on and not self.busy) else ["disabled"])
+            if isinstance(btn, TaskButton):
+                btn.mark(guide_mod.button_state(key, **facts))
         self.refresh_flow()
         if r is None:
             self.title_lbl.config(text="No vote open")
@@ -476,9 +538,10 @@ class App:
             self.refresh_guides()
             return
         m = r.s.meta
-        self.title_lbl.config(text=f"{m['title']}  —  {', '.join(m['candidates'])}")
+        self.title_lbl.config(text=f"{m['title']}  —  {', '.join(m['candidates'])}"
+                                   + ("   (abandoned)" if r.state == "abandoned" else ""))
         step, what = r.next_step()
-        where = f"Where this has got to: {m['state']}."
+        where = f"Where this vote stands: {STATE_WORDS.get(m['state'], m['state'])}."
         tab = guide_mod.tab_for(step)
         on = f", on the {guide_mod.BY_TAB[tab].name} tab" if tab else ""
         self.next_lbl.config(
@@ -491,7 +554,11 @@ class App:
         if not self.subject.get():
             self.subject.set(f"Faculty vote: {m['title']}")
         res = m.get("result") or {}
-        if res.get("tied"):
+        if res.get("tied") and m.get("parent"):
+            self.revote_lbl.config(
+                text="Still tied after the revote: " + " and ".join(res["tied"][0]) + ". The "
+                     "procedure allows one revote, so the chair decides. Seal the record.")
+        elif res.get("tied"):
             self.revote_lbl.config(
                 text="A revote is required between " + " and ".join(res["tied"][0]) +
                      ". They are level on all three tests.")
@@ -505,11 +572,14 @@ class App:
         m = self.run.s.meta if self.run else {}
         return {"vote_open": self.run is not None, "connected": self.connected,
                 "done": self.progress()[0], "result": m.get("result"),
-                "revotes": m.get("revotes") or []}
+                "revotes": self.run.s.live_revotes() if self.run else [],
+                "voters_chosen": bool(self.voters_path.get().strip()),
+                "abandoned": bool(self.run) and self.run.state == "abandoned",
+                "is_revote": bool(m.get("parent"))}
 
     def refresh_flow(self):
-        """Under each tab's buttons, say what is still to do on the tab (a pale gold strip),
-        or that its tasks are complete (pale green), with a Next button beside it."""
+        """Under each tab's buttons, say what is still to do on the tab (a pale coral strip),
+        or that its tasks are complete (pale yellow), with a Next button beside it."""
         facts = self.flow_facts()
         self.next_btns = {}
         for tab, frame in self.strips.items():
@@ -531,8 +601,25 @@ class App:
                 text += "  " + "  ·  ".join(
                     guide_mod.TASK_NAME.get(k) or self.buttons[k][0].cget("text").rstrip("…")
                     for k in st["todo"])
-            tk.Label(box, text=text, bg=fill, fg="#222222", font=font(), anchor="w",
+            tk.Label(box, text=text, bg=fill, fg=INK, font=font(), anchor="w",
                      justify="left", wraplength=640 if st["next"] else 860).pack(side="left")
+
+    def move_on(self):
+        """When the task just finished completes its tab, go to the tab where the vote goes
+        next (Sam, 14 December 2026: "when tasks for each tab are done, move automatically
+        to next tab"). Not when the task left the operator somewhere else on purpose."""
+        tab, was = getattr(self, "before", (None, None))
+        self.before = (None, None)
+        if tab is None or tab != self.current_tab() or was != "todo":
+            return
+        st = guide_mod.tab_status(tab, **self.flow_facts())
+        if st["state"] != "done":
+            return
+        to = guide_mod.tab_for(self.run.next_step()[0] if self.run else None) or st["next"]
+        if to and to != tab:
+            self.say(f"The {guide_mod.BY_TAB[tab].name} tab's tasks are complete; on to the "
+                     f"{guide_mod.BY_TAB[to].name} tab.")
+            self.go_to_tab(to)
 
     def go_to_tab(self, tab):
         """Show a tab (its guide opens if the guide is set to start on each tab)."""
@@ -552,6 +639,9 @@ class App:
         if needs_run and self.run is None:
             messagebox.showinfo(APP, "Open or begin a vote first, on the Start tab.")
             return
+        tab = self.current_tab()
+        self.before = (tab, guide_mod.tab_status(tab, **self.flow_facts())["state"]
+                       if tab else None)
         self.busy = True
         self.refresh()
         self.step_name = label
@@ -584,6 +674,8 @@ class App:
                             then(out)
                         except Exception:
                             self.say(traceback.format_exc())
+                    self.refresh()
+                    self.move_on()
                 self.refresh()
         except queue.Empty:
             pass
@@ -598,6 +690,9 @@ class App:
                        ("All files", "*.*")])
         if f:
             self.voters_path.set(f)
+            self.say(f"The voter list is {os.path.basename(f)}. Look at it first, then load "
+                     f"it.")
+            self.refresh()
 
     def credentials_ok(self):
         if not self.client_id.get().strip() or not self.secret.get().strip():
@@ -620,7 +715,97 @@ class App:
             config.save(datacenter=self.datacenter.get().strip())
             self.say(f"Connected as {who['user']} ({who['email']}) in {who['datacenter']}.")
             self.say("Credentials are good. You can begin a vote.")
+            self.offer_to_keep()
         self.work("Checking the connection", go, then, needs_run=False)
+
+    # -------------------------------------------------------- the kept keys
+    def load_kept_keys(self):
+        """Fill in the Qualtrics keys kept in the system's store, unless the boxes were
+        filled in already (from the environment)."""
+        if not keystore.available():
+            return
+        try:
+            self.kept = keystore.load()
+        except keystore.KeystoreError as e:
+            self.say(f"The Qualtrics keys kept in {keystore.where()} could not be read: {e}. "
+                     f"Type them on the Start tab.")
+            return
+        if self.kept and not (self.client_id.get().strip() or self.secret.get().strip()):
+            self.client_id.set(self.kept[0])
+            self.secret.set(self.kept[1])
+
+    def typed_keys(self):
+        return self.client_id.get().strip(), self.secret.get().strip()
+
+    def show_key_status(self):
+        """Say beside the secret whether the keys in the boxes are the ones kept."""
+        if not hasattr(self, "key_note"):
+            return
+        keys = self.typed_keys()
+        if not keystore.available():
+            text = "held in this window only"
+        elif self.kept and keys == self.kept:
+            text = f"kept in {keystore.where()}"
+        elif all(keys):
+            text = "can be kept once the connection check passes"
+        else:
+            text = ""
+        self.key_note.config(text=text)
+        self.forget_btn.state(["!disabled"] if self.kept else ["disabled"])
+
+    def offer_to_keep(self):
+        """Once the keys have passed the connection check: offer to keep them in the system's
+        store, or to put them in place of the ones kept there. Keys already kept are never
+        offered again; nor, until the window closes, keys the operator declined to keep."""
+        keys = self.typed_keys()
+        if not keystore.available() or keys == self.kept or keys == self.keep_declined:
+            return
+        where = keystore.where()
+        ask = (f"Use these Qualtrics keys in place of the ones kept in {where}?"
+               if self.kept else f"Keep these Qualtrics keys in {where}?")
+        if not messagebox.askyesno(
+                APP, ask + "\n\nThey are filled in each time this program starts, for "
+                           "this computer's user account only. To use others, type them and "
+                           "check the connection; Forget them… on the Start tab removes them."):
+            self.keep_declined = keys
+            self.say("The keys are held in this window only.")
+            return
+        try:
+            keystore.save(*keys)
+            if keystore.load() != keys:           # read back: kept means kept
+                raise keystore.KeystoreError("they were not there when read back")
+        except keystore.KeystoreError as e:
+            self.keep_declined = keys             # not asked again until the window closes
+            why = (f"The keys could not be kept in {where}: {e}. They are held in this "
+                   f"window only, and will need typing again next time.")
+            self.say(why)
+            messagebox.showinfo(APP, why)
+            return
+        replaced, self.kept = bool(self.kept), keys
+        self.say(f"The Qualtrics keys are kept in {where}"
+                 + (", in place of the ones kept before." if replaced else "."))
+        self.show_key_status()
+
+    def do_forget_keys(self):
+        where = keystore.where()
+        if not self.kept:
+            return
+        if not messagebox.askyesno(
+                APP, f"Forget the Qualtrics keys kept in {where}?\n\nThey are removed from "
+                     f"this computer, and the boxes are emptied. A vote already open keeps "
+                     f"its connection until this window closes."):
+            return
+        try:
+            keystore.forget()
+        except keystore.KeystoreError as e:
+            messagebox.showerror(APP, f"The keys could not be removed from {where}: {e}.")
+            return
+        self.kept = self.keep_declined = None
+        self.client_id.set("")
+        self.secret.set("")
+        self.connected = False
+        self.say(f"The Qualtrics keys were removed from {where}, and the boxes emptied.")
+        self.refresh()
 
     def do_new(self):
         if not self.operator.get().strip():
@@ -643,6 +828,7 @@ class App:
             messagebox.showerror(APP, str(e))
             return
         self.run = run
+        self.forget_vote()                    # nothing of another vote carries over
         self.records.set(os.path.dirname(folder.rstrip(os.sep)) or folder)
         config.save(sessions_root=self.records.get(),
                     datacenter=self.datacenter.get().strip())
@@ -666,9 +852,53 @@ class App:
         except StepError as e:
             messagebox.showerror(APP, str(e))
             return
+        self.forget_vote()                    # nothing of another vote carries over
+        self.show_result()                    # its result, if it has been counted
         self.say(f"Opened: {self.run.s.meta['session_id']}  ({self.run.state})")
         self.say(self.run.summary())
-        self.nb.select(self.tabs["build"])
+        self.refresh()
+        step = self.run.next_step()[0]            # the tab where the vote is waiting
+        tab = guide_mod.tab_for(step) or ("rec" if self.run.state == "archived" else "start")
+        self.nb.select(self.tabs[tab])
+
+    # ------------------------------------------------------ starting from scratch
+    def forget_vote(self, keep_voters=False):
+        """Clear everything the window shows or holds about a vote, but the vote it has open:
+        the voter list chosen, the addresses typed, the invitation's subject, the ballot's
+        check, the counts, the result and the record. Called when another vote is begun or
+        opened, so nothing of one vote carries over to the next. keep_voters: keep the voter
+        list and the from name, for a revote and the vote it is for (the same voters)."""
+        if not keep_voters:
+            self.voters_path.set("")
+            self.typed_voters = ""
+            self.from_name.set("Department of Sociology")
+        self.subject.set(f"Faculty vote: {self.run.s.meta['title']}" if self.run else "")
+        for box in (self.checks, self.result_txt, self.rec_txt):
+            box.delete("1.0", "end")
+        for lbl in (self.cand_lbl, self.count_lbl, self.quorum_lbl, self.revote_lbl):
+            lbl.config(text="")
+
+    def clear_window(self):
+        """Put the window back as it is when the program starts, once a vote is over (sealed,
+        or abandoned): no vote open, no name, the log empty, nothing of the vote anywhere in
+        the window, and the Qualtrics keys as at the start (those kept in the system's store,
+        or none). Its folder is then the only place the vote can be found (Sam, 14 December
+        2026: "clear the whole app when a vote is complete and sealed ... a new vote has to
+        absolutely start from scratch")."""
+        self.run = None
+        self.forget_vote()
+        self.operator.set("")
+        self.connected = False
+        self.keep_declined = None
+        self.step_name = ""
+        self.client_id.set(os.environ.get("QUALTRICS_CLIENT_ID", ""))
+        self.secret.set(os.environ.get("QUALTRICS_CLIENT_SECRET", ""))
+        self.kept = None
+        self.load_kept_keys()
+        self.show_key_status()
+        self.log.delete("1.0", "end")
+        self.state_lbl.config(text="No step is running.")
+        self.nb.select(self.tabs["start"])
         self.refresh()
 
     def do_build(self):
@@ -691,10 +921,9 @@ class App:
             if passed:
                 self.say(f"All {len(checks)} checks passed. The ballot is fit to use.")
             else:
-                self.say("The ballot is NOT fit to use. The failures are listed on the Build "
-                         "tab. Wait a minute and check again. If it still fails, this ballot "
-                         "cannot be used: copy this log to whoever looks after the program, "
-                         "and begin the vote again in a new folder.")
+                self.say("The ballot is NOT fit to use. The failures are listed above. Wait a "
+                         "minute and check again. If it still fails, this ballot cannot be "
+                         "used: abandon the vote (on the Start tab), and begin it again.")
         self.work("Checking the ballot", self.run.preflight, then)
 
     def do_type_voters(self):
@@ -808,10 +1037,18 @@ class App:
 
     def do_check_sent(self):
         def then(out):
-            passed, text, _ = out
+            passed, text, t = out
             self.say(text)
-            if not passed:
+            if passed:
+                return
+            if not votecontrol.sent_failed(t):    # still sending: check again shortly
                 messagebox.showwarning(APP, text)
+            elif messagebox.askyesno(APP, text + "\n\nAbandon this vote now? Its folder "
+                                     "stays, as the record of what happened."):
+                why = "; ".join(f"{t[k]} {k}" for k in votecontrol.UNSENT_WHY if t.get(k))
+                self.do_abandon(f"not every invitation was sent ({why})", asked=True)
+            else:
+                self.say("When you are ready: Abandon this vote…, on the Start tab.")
         self.work("Checking the invitations were sent", self.run.check_sent, then)
 
     def do_progress(self):
@@ -827,7 +1064,8 @@ class App:
 
     def do_close(self):
         if not messagebox.askyesno(APP, "Close the ballot to new votes?\n\n"
-                                        "Anyone who has not voted will no longer be able to."):
+                                        "Anyone who has not voted will no longer be able to. "
+                                        "This cannot be undone."):
             return
 
         def then(c):
@@ -854,9 +1092,7 @@ class App:
     def do_count(self):
         def then(out):
             a, status = out
-            self.result_txt.delete("1.0", "end")
-            self.result_txt.insert("end", open(self.run.s.path("result.txt"),
-                                               encoding="utf-8").read())
+            self.show_result()
             self.say(status)
             if self.run.needs_revote():
                 self.say("A revote is needed. Go to the Revote tab.")
@@ -864,6 +1100,14 @@ class App:
             else:
                 self.say("Seal the record on the Record tab when you are finished.")
         self.work("Counting the ballots", self.run.count, then)
+
+    def show_result(self):
+        """Put the open vote's result, if it has been counted, in the Result tab's box."""
+        self.result_txt.delete("1.0", "end")
+        path = self.run.s.path("result.txt") if self.run else None
+        if path and os.path.exists(path):
+            with open(path, encoding="utf-8") as fh:
+                self.result_txt.insert("end", fh.read())
 
     def do_open_result(self):
         self._open(self.run.s.path("result.html") if self.run else None)
@@ -876,6 +1120,7 @@ class App:
 
         def then(child):
             self.run = child
+            self.forget_vote(keep_voters=True)    # nothing of the first vote's read-outs
             self.say(f"The revote is open: {child.s.meta['session_id']}")
             self.say("It runs through the same steps from the beginning. Go to the Build tab.")
             self.nb.select(self.tabs["build"])
@@ -883,9 +1128,10 @@ class App:
 
     def do_archive(self):
         if not messagebox.askyesno(
-                APP, "Seal the record?\n\nThis deletes the ballot and the voter list from "
-                     "Qualtrics, for good. The ballots are kept here, in this vote's folder, "
-                     "and the result is final."):
+                APP, "Seal the record?\n\nThe record in this vote's folder is checked "
+                     "first. Only if it verifies are the ballot and the voter list deleted "
+                     "from Qualtrics, for good. The ballots are kept here, and the result is "
+                     "final."):
             return
 
         def then(out):
@@ -909,7 +1155,80 @@ class App:
             self.rec_txt.insert("end", f"Folder: {self.run.folder}\n")
             self.say("Sealed and verified." if out["verified"]
                      else "SEALED, BUT VERIFICATION FAILED — see the Record tab.")
+            if not out["verified"]:               # left on screen, to be looked into
+                return
+            if self.run.s.meta.get("parent"):     # a revote: back to the vote it decides
+                run = self.run
+                self.run = VoteRun.resume(os.path.dirname(run.folder),
+                                          self.operator.get().strip() or run.s.operator_name,
+                                          run.q.client_id, run.q.client_secret,
+                                          base_url=run.q._base_url or None)
+                if self.run.state != "archived":
+                    self.forget_vote(keep_voters=True)
+                    self.show_result()
+                    self.say("Back to the vote this revote was for: seal it too, here on the "
+                             "Record tab. Its record includes the revote's.")
+                    self.nb.select(self.tabs["rec"])
+                    return
+            self.vote_over(
+                "The vote is sealed, and its record verified: it has not been altered since "
+                "it was written, and counting the stored ballots again gives the result that "
+                "was reported. Its ballot and voter list are deleted from Qualtrics.",
+                sealed=True)
         self.work("Sealing and verifying the record", self.run.archive, then)
+
+    def vote_over(self, what, sealed=False):
+        """Say where the finished vote's record is, then clear the window of it."""
+        folder = self.run.folder
+        readable = ("audit_report.html there is the readable record." if sealed else
+                    "Its log, audit.jsonl, is the record of what happened.")
+        messagebox.showinfo(APP, f"{what}\n\nEverything about this vote is in its folder:\n\n"
+                                 f"{folder}\n\n({readable})\n\nThe window is now cleared, as "
+                                 f"when the program starts, so nothing of this vote is left in "
+                                 f"it. A new vote begins from scratch.")
+        self.clear_window()
+
+    def do_abandon(self, reason=None, asked=False):
+        """Abandon a vote that cannot go on: delete it from Qualtrics and record why. Unless it
+        is a revote, the window is then cleared: the vote is begun again from scratch."""
+        run = self.run
+        if run is None or not run.can("abandon")[0]:
+            messagebox.showinfo(APP, run.can("abandon")[1] if run else
+                                "Open or begin a vote first, on the Start tab.")
+            return
+        if reason is None:
+            reason = simpledialog.askstring(
+                APP, "Why is this vote being abandoned? It goes in the record.",
+                parent=self.root)
+            if not (reason or "").strip():
+                return
+        m = run.s.meta
+        after = ("The window then returns to the vote it was for, where a new revote can be "
+                 "started." if m.get("parent") else
+                 "The window is then cleared. To hold the vote, begin it again, in a new "
+                 "folder.")
+        if not asked and not messagebox.askyesno(
+                APP, "Abandon this vote?\n\nIt deletes the ballot and the voter list from "
+                     "Qualtrics; any ballots already cast are lost. This vote's folder stays, "
+                     "as the record of what happened. " + after):
+            return
+
+        def then(done):
+            for line in done:
+                self.say("  deleted from Qualtrics: " + line)
+            self.say("The vote is abandoned; its folder keeps the record.")
+            if m.get("parent"):                   # a revote: back to the vote it decides
+                self.run = VoteRun.resume(os.path.dirname(run.folder),
+                                          self.operator.get().strip() or run.s.operator_name,
+                                          run.q.client_id, run.q.client_secret,
+                                          base_url=run.q._base_url or None)
+                self.say("Back to the vote this revote was for: a new revote can be started.")
+                self.nb.select(self.tabs["revote"])
+            else:
+                self.vote_over("The vote is abandoned, and deleted from Qualtrics"
+                               + (": " + "; ".join(done) if done else "") + ". To hold it, "
+                               "begin it again, in a new folder.")
+        self.work("Abandoning the vote", lambda: run.abandon(reason, confirmed_by="yes"), then)
 
     def do_open_audit(self):
         self._open(os.path.join(self.run.folder, "audit_report.html") if self.run else None)
@@ -928,6 +1247,70 @@ class App:
             os.startfile(path)                                  # noqa: S606
         else:
             webbrowser.open("file://" + path)
+
+
+class TaskButton(tk.Frame):
+    """One of a tab's tasks, as a button: numbered, light coral until the task is done, light
+    yellow once it is, its words greyed when it cannot be used (not yet, or not again).
+
+    Drawn as a label inside a one-pixel frame, because a Mac draws its own buttons and will
+    not colour them. Its colours and ink are set by hand, so it reads in light and dark mode
+    alike. It answers as a ttk button does (state, instate, invoke, cget("text")), so the
+    rest of the window and the tests treat it as one. With the keyboard focus its edge turns
+    dark; Return or the space bar presses it."""
+
+    def __init__(self, parent, number, text, command):
+        super().__init__(parent, padx=1, pady=1, takefocus=1)
+        self.command, self.where, self.disabled, self.inside = command, "todo", False, False
+        self.lbl = tk.Label(self, text=f"{number}  {text}", font=font(), padx=12, pady=4)
+        self.lbl.pack()
+        for w in (self, self.lbl):
+            w.bind("<Enter>", lambda _e: self._hover(True))
+            w.bind("<Leave>", lambda _e: self._hover(False))
+            w.bind("<ButtonRelease-1>", lambda _e: self.inside and self.invoke())
+        for key in ("<Return>", "<space>"):
+            self.bind(key, lambda _e: self.invoke())
+        self.bind("<FocusIn>", lambda _e: self._draw())
+        self.bind("<FocusOut>", lambda _e: self._draw())
+        self._draw()
+
+    def _hover(self, inside):
+        self.inside = inside
+        self._draw()
+
+    def _draw(self):
+        fill, edge, hover = TASK.get(self.where, TASK["todo"])
+        focused = self.focus_get() is self
+        bg = hover if (self.inside and not self.disabled) else fill
+        self.configure(bg=INK if focused else edge)
+        self.lbl.configure(bg=bg, fg=GREYED if self.disabled else INK,
+                           cursor="" if self.disabled else "hand2")
+
+    def mark(self, where):
+        """'todo' or 'done': the task's colour. ('idle', not a task now, shows as to do.)"""
+        self.where = where if where in TASK else "todo"
+        self._draw()
+
+    def state(self, spec=None):
+        if spec is None:
+            return ("disabled",) if self.disabled else ()
+        for item in spec:
+            if item in ("disabled", "!disabled"):
+                self.disabled = item == "disabled"
+        self._draw()
+        return ()
+
+    def instate(self, spec):
+        return all((self.disabled if s == "disabled" else not self.disabled)
+                   for s in spec if s in ("disabled", "!disabled"))
+
+    def invoke(self):
+        if not self.disabled:
+            return self.command()
+        return None
+
+    def cget(self, key):
+        return self.lbl.cget(key) if key == "text" else super().cget(key)
 
 
 class GuidePanel:
@@ -1155,7 +1538,8 @@ class NewVoteDialog:
                                                                    padx=(6, 0))
         ttk.Label(f, text="Everything to do with this vote lives here \u2014 the voter list "
                           "going in, and the ballots, result and record coming out. Use a "
-                          "new, empty folder for each vote.", wraplength=470, justify="left").grid(
+                          "new folder for each vote: empty, or holding only its voter list.",
+                  wraplength=470, justify="left").grid(
             row=1, column=1, sticky="w", padx=6, pady=(0, 10))
 
         ttk.Label(f, text="What is this vote called?").grid(row=2, column=0, sticky="w",
@@ -1170,7 +1554,7 @@ class NewVoteDialog:
         box = ttk.Frame(f)
         box.grid(row=3, column=1, sticky="we", pady=(10, 4), padx=6)
         for i in range(MAXC):
-            v = tk.StringVar()
+            v = tk.StringVar(value="")
             ttk.Entry(box, textvariable=v, width=40).pack(fill="x", pady=2)
             self.cands.append(v)
 
@@ -1189,7 +1573,7 @@ class NewVoteDialog:
 
     def pick(self):
         d = filedialog.askdirectory(
-            title="Choose an empty folder for this vote",
+            title="Choose a new folder for this vote",
             initialdir=self.folder.get() or self.suggest_parent or os.path.expanduser("~"),
             mustexist=False)
         if d:
@@ -1214,12 +1598,17 @@ class NewVoteDialog:
         if len(set(n.lower() for n in names)) != len(names):
             messagebox.showinfo(APP, "Two candidates have the same name.")
             return
+        if any(n.lower() == "no one" for n in names):
+            messagebox.showinfo(APP, "A candidate cannot be called 'No one': it is the "
+                                     "ranking's choice for an empty place.")
+            return
         try:
             n = int(self.eligible.get())
-            if n < 2:
+            if n < 1:
                 raise ValueError
         except ValueError:
-            messagebox.showinfo(APP, "How many faculty may vote? Enter a whole number.")
+            messagebox.showinfo(APP, "How many faculty may vote? Enter a whole number, 1 "
+                                     "or more.")
             return
         self.result = (self.title.get().strip() or "Faculty vote", names, n, folder)
         self.top.destroy()
@@ -1299,6 +1688,16 @@ def self_test(report_path=None):
         return f"{len(guide_mod.GUIDES)} tabs, {guide_mod.quick_guide_words()} words"
     step("the guide and the Quick Guide are there", the_guide_is_there)
 
+    def can_keep_the_keys():
+        # keyring finds its stores through its package metadata, which a frozen program
+        # lacks unless the build collected it. Nothing is read or written here.
+        name = keystore.backend_name()
+        if not keystore.available() and sys.platform in ("darwin", "win32"):
+            raise AssertionError(f"no usable store for the Qualtrics keys ({name}): they "
+                                 f"could not be kept on this computer")
+        return name
+    step("it can keep the Qualtrics keys in the system's store", can_keep_the_keys)
+
     out = {"program": version_mod.APP_NAME, "version": version_mod.__version__,
            "python": sys.version.split()[0], "platform": sys.platform,
            "frozen": bool(getattr(sys, "frozen", False)),
@@ -1308,6 +1707,29 @@ def self_test(report_path=None):
         with open(report_path, "w", encoding="utf-8") as fh:
             fh.write(text)
     print(text)
+    return 0 if ok else 1
+
+
+def keychain_probe():
+    """Write a throwaway item to the system's store, read it back and delete it, from inside
+    this program: whether the built program itself can keep the keys. Run by hand only
+    (`"Faculty Vote.app/Contents/MacOS/Faculty Vote" --keychain-probe`); it never touches
+    the kept keys."""
+    service, account = "Faculty Vote: probe (safe to delete)", "probe"
+    print(f"store: {keystore.backend_name()}")
+    if not keystore.available():
+        print("FAILED: no usable store")
+        return 1
+    try:
+        import keyring
+        keyring.set_password(service, account, "not a key")
+        back = keyring.get_password(service, account)
+        keyring.delete_password(service, account)
+    except Exception as e:  # noqa: BLE001 -- a probe: report whatever the store says
+        print(f"FAILED: {type(e).__name__}: {e}")
+        return 1
+    ok = back == "not a key"
+    print("written, read back and deleted" if ok else "FAILED: read back something else")
     return 0 if ok else 1
 
 
@@ -1324,6 +1746,8 @@ def main():
         import version as version_mod
         print(f"{version_mod.APP_NAME} {version_mod.__version__}")
         return 0
+    if "--keychain-probe" in sys.argv:
+        return keychain_probe()
 
     root = tk.Tk()
     try:

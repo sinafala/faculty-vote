@@ -145,9 +145,12 @@ def verify_session(folder, depth=0, collected=None):
             "no": {k: int(v) for k, v in a["no"].items()},
             "ballots": int(a["ballots"]),
             "tied": [list(g) for g in a["tied"]],
-            "status": report.status_line(a),
+            "status": report.status_line(a, revote=bool(meta.get("parent"))),
         }
         diffs = [k for k in fresh if claimed.get(k) != fresh[k]]
+        if diffs == ["status"] and meta.get("parent") \
+                and claimed.get("status") == report.status_line(a):
+            diffs = []      # a revote counted before 3.1.0, which worded a tie as before
         if not diffs:
             rep.add(PASS, "5. recount matches the reported result",
                     " > ".join(fresh["order"]) or "no candidate qualified")

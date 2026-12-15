@@ -2,6 +2,107 @@
 
 ## 3.1.0, not yet released
 
+- **One revote, then the chair, as the rule says** (Sam, 14 December 2026, after the last
+  read of the texts found the program offered a second revote). A revote cannot have a
+  revote of its own. If the revote is still tied, its result says so, STILL TIED AFTER THE
+  REVOTE, and that the chair decides; the window says the same on the Revote tab, and the
+  next step is to seal the record. verify_audit.py recounts a revote with this wording, and
+  still accepts a revote counted before, with the old.
+- **The ballot cannot be closed before the invitations are sent** (Sam, 14 December 2026).
+  Closing an open ballot nobody has been invited to is refused, with what to do instead
+  (send and check the invitations, or abandon the vote). The live dry run, which loads
+  placeholder addresses and invites nobody, may still close it.
+- **Below quorum, no decision** (Sam, 14 December 2026: quorum as the department's policy
+  defines it; the project's notes give it as half the eligible faculty not on leave, against
+  the ballots received, on each ballot). tally.py's printout no longer says that quorum is
+  set by who attended: below quorum, it says no decision can be made, as the window and the
+  result do.
+
+- **A last read of every text against what the program does** (14 December 2026). After
+  abandoning, the message names the log (audit.jsonl) as the record, not the readable report
+  that only sealing writes; the confirmation no longer says the vote is begun again (it is
+  not), and for a revote says the window returns to the vote it was for. Starting a revote,
+  and returning to the first vote once the revote is sealed, clear the first vote's checks,
+  counts and record from the window (the voter list is kept: a revote goes to the same
+  people), and the invitation's subject names the revote. Opening a counted vote, or
+  returning to it, shows its result. The line under the title says where the vote stands in
+  plain words ("voters loaded", "sealed"), not the record's state names. The Record tab no
+  longer says "verified" by itself: the box below it says whether the last check passed.
+  The texts say what the folder may hold (empty, or only its voter list), that loading a
+  voter list copies it into the folder, and that closing cannot be undone;
+  the Run tab says that nobody has a link until the invitations are sent; the guide says
+  where the keys are kept on Windows as well as on a Mac, and that a revote is sealed on
+  the Record tab too. The audit report labels problems as Problem (not Refused) and labels
+  the invitations' totals. The Mac's Trash is the Trash.
+
+- **When a vote is over, the window is cleared** (Sam, 14 December 2026: "clear the whole
+  app when a vote is complete and sealed ... a new vote has to absolutely start from
+  scratch"). Once a vote is sealed and verified, or abandoned, the program says where its
+  folder is, then puts the window back as it is at the start: no vote open, no name, the
+  log empty, and nothing of the vote anywhere, the typed addresses included. The kept keys
+  are filled in again. Beginning or opening another vote also clears the last one's voter
+  list, typed addresses and results. Begin a new vote… is no longer filled in from an
+  abandoned vote. A record that fails to verify at sealing stays on screen. Saving a typed
+  or corrected voter list is refused, in the program itself as well as in the window, once
+  the list can no longer be loaded (from the ballot's opening on). A settings file's
+  operator name, from an older version, is dropped the next time settings are saved.
+
+- **Fixed: a second vote to the same faculty the same day was blocked** (Sam's test, 14
+  December 2026: "0 of 3 invitations sent; 3 blocked"). Qualtrics blocks an email identical
+  to one it sent the same address in the last 12 hours, even from another mailing, and every
+  vote's invitation had the same text. A revote the same day would have been blocked too.
+  Each invitation now names the vote and carries its ballot's reference and the time it was
+  sent; the text is the same for every voter. The stand-in Qualtrics blocks duplicates as
+  Qualtrics does, and the tests send two votes to the same 25 voters minutes apart.
+- **The Qualtrics keys are typed once on each computer.** When the connection check passes,
+  the program offers to keep them in the computer's own secure store (the Mac's Keychain,
+  Windows' Credential Manager, through the `keyring` package, the program's first package
+  outside the standard library), and fills them in each time it starts. Other keys typed
+  over them replace them once checked; **Forget them…** removes them. Keys already kept are
+  never offered again. A save is read back, and a failure is shown, not only logged. No key
+  is built into the program, whose installers are public. The self-test checks that the
+  built program finds the system's store; `--keychain-probe` writes, reads back and deletes
+  a throwaway item from inside it.
+- **The ranking is a question for each place** (Sam, 14 December 2026). The ranking was one
+  Rank Order question, which voters saw as drag-and-drop (since 3 June 2026 Qualtrics' new
+  survey taking experience offers no other form); a tester did not find it intuitive, a
+  voter had to rank every candidate or none, and an untouched list was recorded as
+  unanswered. Now "Your 1st choice", "Your 2nd choice" and so on each have a page of their
+  own, after the page of Yes/No questions: the 1st offers the candidates and No one, and
+  each later place only what the place before offered and the voter did not choose
+  (Qualtrics' carry forward), so nobody can be ranked twice (Sam's design). None is
+  required, so a voter ranks as many as they like. Should a ballot still name a candidate
+  in two places, its ranking is set aside; its offer votes still count. Records of the
+  older ballot are still read and counted alike. The ballot's check confirms every place,
+  its page and what it carries forward, and that no drag-and-drop question is present. A
+  build that fails part-way deletes the survey it began. No candidate may be called "No
+  one". (Not yet proven against the live account.)
+- **One eligible voter is allowed** (Sam, 14 December 2026): unusual, but a valid vote.
+  Before, the dialog refused anything under 2.
+- **After a revote is sealed, the program returns to the first vote**, to be sealed too.
+  Nothing led the operator back to it, so its survey could be left in Qualtrics.
+- **Nothing is deleted from Qualtrics until the record here verifies** (Sam, 14 December
+  2026). Sealing used to delete the vote from Qualtrics first and verify the record after.
+  It now verifies the folder first (the log unbroken, the ballots as stored, the count
+  reproduced); only then does it delete the vote, seal and verify again. If the record does
+  not verify, nothing is deleted and nothing sealed, and the record says why.
+- **`tools/qualtrics_leftovers.py --delete`** shows every id it will delete and asks once,
+  not once for each; an id already gone is left alone, and it ends by listing what is left.
+- **Abandon this vote…** (Start tab) for a vote that cannot go on: it deletes the survey and
+  every voter list the vote made from Qualtrics and records why; the folder stays as the
+  record. The program offers it when invitations fail. An abandoned revote lets a new one be
+  started. This replaces "tell whoever looks after the program".
+- **Steps done once cannot be taken again:** sending the invitations (a second mailing gave
+  every voter a second link), the sent check once passed, the ballot's check once passed,
+  the download and the count. **Loading the voters again**, to correct them before the
+  ballot opens, deletes the list it replaces from Qualtrics; before, it was left behind.
+- **Each tab's tasks are numbered buttons,** light coral until done and light yellow once
+  done, greyed when they cannot be used, and switched off once done unless they correct
+  something (Sam, 14 December 2026). The strips under them take the same colours, paler. The
+  Voters tab's list is chosen with its own task button, **1 Choose the voter list…**.
+- **The window moves on by itself** when a tab's tasks are complete, to the tab where the vote
+  goes next, and says so in the log. Opening a vote already under way goes to the tab where
+  it is waiting.
 - **Every voter's address must be an OSU name.# address** (a name, a dot and a number, at
   osu.edu: `rivera.1234@osu.edu`; the number may have any length, and a name may be
   hyphenated). A list with any other address is not loaded. The program names each address
@@ -14,12 +115,12 @@
 - **The ballot cannot be closed until every invitation is confirmed sent.** After sending,
   Check they were sent asks Qualtrics for the mailing's totals. It passes only when every
   invitation is reported sent and none failed, bounced, was blocked or skipped. If any did,
-  the vote cannot go on: correct the voter list and begin again. Only totals are read,
-  never who was sent what. Each check is in the record. (Not yet proven against the live
-  account.)
+  the vote cannot go on: abandon it (Start tab) and begin it again. Only totals are read,
+  never who was sent what. Each check is in the record. (The totals were proven against
+  the live account by Sam's test of 14 December 2026.)
 - **Each tab shows where it stands.** A pale strip under the buttons names what is still to
-  do on the tab; when its tasks are complete it turns green, with a Next button beside it to
-  the tab that follows. The window still fits a 13-inch laptop's screen.
+  do on the tab; when its tasks are complete it turns pale yellow, with a Next button beside
+  it to the tab that follows. The window still fits a 13-inch laptop's screen.
 - **The guide can be hidden on every tab** with its Hide the guide button, and brought back
   with Show the guide at the bottom of the window (which replaces "Start the guide on each
   tab"). The program remembers which.
@@ -33,8 +134,8 @@
   with the log it describes. A bare "Done." in the corner read as "this tab is done".
 - **"View it in Qualtrics" is gone.** Nobody can open the service account's surveys in
   Qualtrics, so the button led nowhere, and a failed check cannot be "put right in
-  Qualtrics". The advice is now: check again after a minute, and if it still fails, begin
-  the vote again in a new folder.
+  Qualtrics". The advice is now: check again after a minute, and if it still fails, abandon
+  the vote (Start tab) and begin it again.
 - **The voters' addresses can be typed in** instead of chosen as a file: "Type the addresses
   instead…" on the Voters tab. One address per line, or pasted from an email's To line, with
   or without names. A line with no address is reported by its line number. The typed list
@@ -42,7 +143,9 @@
   other.
 - **The Mac program states its version to macOS.** 3.0.0 to 3.0.2 left PyInstaller's "0.0.0"
   in Info.plist, so Finder's Get Info showed that (the About box was right). The build tool
-  now writes the version there before signing; `test_build.py` checks it.
+  now writes the version there before signing; `test_build.py` checks it. An unsigned build
+  is then signed ad hoc again: the stamp broke PyInstaller's signature, and macOS refused
+  such a program the Keychain.
 
 ## 3.0.2 — 7 December 2026
 

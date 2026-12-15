@@ -8,29 +8,36 @@ Input: a CSV with one row per ballot and, for each candidate NAME, two columns:
                                 every ranked candidate and tied with each other)
 Any other columns (e.g. a response ID) are ignored.
 
-Rule (see replacement_language.md, section 2):
+Rule (the department's recommended one-ballot procedure):
   1. A candidate qualifies if yes votes are more than half of the yes + no votes cast for them.
   2. Qualified candidates are ordered by
        (i)   head-to-head wins against other qualified candidates (a tie counts 1/2),
        (ii)  total head-to-head votes received against other qualified candidates,
        (iii) yes votes from part (a);
      anything still tied goes to one revote among the tied candidates, then the chair.
-  A ballot whose ranking repeats a number counts for part (a) only.
+  A ballot whose ranking cannot be read as an order counts for part (a) only: one that
+  names a candidate in two places, or (in the older form) gives two candidates one rank.
 
 It also reads a raw Qualtrics export directly:
 
     python3 tally.py --qualtrics export.csv --eligible 24
 
 In that mode the candidate names and the columns are worked out from the question text in
-row 2 of the export (the offer questions contain "extending an offer to <name>"; the rank
-question repeats the candidate after " - ").
+row 2 of the export. The offer questions contain "extending an offer to <name>". The
+ranking is one question per place, whose text ends "Your 1st choice", "Your 2nd choice"
+and so on, and whose answer is a candidate's name, "No one" or blank. (On the ballot each
+place has a page of its own, listing only the candidates not yet ranked, so a voter cannot
+name anyone twice; should a download still do so, that ballot's ranking is set aside, as
+for a repeated rank in the older form.) Exports of ballots
+built before 14 December 2026 have one Rank Order question instead, with a column per
+candidate headed "<question> - <name>" holding its rank; both forms are read.
 
 Usage:
     python3 tally.py ballots.csv --eligible 24
     python3 tally.py --qualtrics export.csv --eligible 24
     python3 tally.py --demo            # runs a built-in example (a three-way cycle)
 """
-import argparse, csv, io, sys
+import argparse, csv, io, re, sys
 from fractions import Fraction
 
 YES = {"y", "yes", "1", "true"}
@@ -66,7 +73,7 @@ def analyze(names, rows):
             v = (r.get(f"rank_{n}") or "").strip()
             if v:
                 ranks[n] = int(v)
-        if len(set(ranks.values())) != len(ranks):
+        if r.get(UNUSABLE) or len(set(ranks.values())) != len(ranks):
             spoiled += 1
             continue
         for a in names:
@@ -124,7 +131,7 @@ def tally(names, rows, eligible=None):
         need = -(-eligible // 2)
         w(f"Eligible faculty (not on leave, not recused): {eligible};  quorum (50%) = {need}.\n"
           f"  Ballots received {'>=' if len(rows) >= need else '<'} quorum"
-          f"{'' if len(rows) >= need else ' - check attendance: quorum is set by who attended, not ballots'}\n")
+          f"{'' if len(rows) >= need else ' - quorum not met: no decision can be made'}\n")
     w("\nPart (a): offer votes (abstentions are not votes)\n")
     w(f"  {'candidate':<14}{'yes':>5}{'no':>5}{'abst':>6}   qualifies?\n")
     for n in names:
@@ -160,6 +167,11 @@ def tally(names, rows, eligible=None):
 
 OFFER_MARK = "extending an offer to"
 RANK_MARK = "Rank the candidates"
+#: As qualtrics.PLACE_RE and qualtrics.NO_ONE (tally.py stands alone, so they are repeated).
+PLACE_RE = re.compile(r"Your (\d+)(?:st|nd|rd|th) choice\s*$")
+NO_ONE = "No one"
+#: Set on a ballot whose ranking names a candidate in two places: its ranking is not used.
+UNUSABLE = "ranking_unusable"
 
 
 #: The Status Qualtrics gives a response from a respondent, as a label or as a code. Every
@@ -185,12 +197,15 @@ def read_qualtrics_full(fh, quiet=False, include_all=False):
     if len(rows) < 3:
         sys.exit("That does not look like a Qualtrics export (fewer than 3 header rows).")
     short, text = rows[0], rows[1]
-    offer, rank = {}, {}
+    offer, rank, place = {}, {}, {}
     for i, t in enumerate(text):
+        m = PLACE_RE.search(t.strip())
         if OFFER_MARK in t:
             name = t.split(OFFER_MARK, 1)[1].strip().rstrip("?").strip()
             if name:
                 offer[name] = i
+        elif m:
+            place[int(m.group(1))] = i
         elif RANK_MARK in t and " - " in t:
             rank[t.rsplit(" - ", 1)[1].strip()] = i
     if not offer:
@@ -198,12 +213,19 @@ def read_qualtrics_full(fh, quiet=False, include_all=False):
                  f"{OFFER_MARK!r} — check row 2 of the export, or rename the columns and use "
                  "the yes_<name> / rank_<name> format instead.")
     names = list(offer)
-    missing = [n for n in names if n not in rank]
-    if missing:
-        sys.exit("Found offer questions but no rank column for: " + ", ".join(missing))
+    if place:
+        if sorted(place) != list(range(1, len(names) + 1)):
+            sys.exit(f"The ranking should have a place for each of the {len(names)} candidates; "
+                     f"the export has places {sorted(place)}.")
+    else:
+        missing = [n for n in names if n not in rank]
+        if missing:
+            sys.exit("Found offer questions but no rank column for: " + ", ".join(missing))
     if not quiet:
-        print("Detected candidates: " + ", ".join(f"{n} ({short[offer[n]]} / {short[rank[n]]})"
-                                                  for n in names) + "\n")
+        how = (f"ranking in {len(place)} places ({', '.join(short[place[k]] for k in sorted(place))})"
+               if place else "ranking as one Rank Order question")
+        print("Detected candidates: " + ", ".join(f"{n} ({short[offer[n]]})" for n in names)
+              + f"; {how}\n")
     status_col = short.index("Status") if "Status" in short else None
     out, left_out = [], []
     for line, r in enumerate(rows[3:], start=4):
@@ -218,9 +240,33 @@ def read_qualtrics_full(fh, quiet=False, include_all=False):
         for n in names:
             v = r[offer[n]].strip() if offer[n] < len(r) else ""
             row[f"yes_{n}"] = {"yes": "Y", "no": "N"}.get(v.lower(), "")
-            row[f"rank_{n}"] = r[rank[n]].strip() if rank[n] < len(r) else ""
+            if not place:
+                row[f"rank_{n}"] = r[rank[n]].strip() if rank[n] < len(r) else ""
+        if place:
+            row.update(ranks_from_places(names, [r[place[k]].strip() if place[k] < len(r) else ""
+                                                 for k in sorted(place)], line))
         out.append(row)
     return names, out, left_out
+
+
+def ranks_from_places(names, chosen, line=None):
+    """A ballot's ranking, from the candidate chosen at each place (1st first; "No one" or
+    blank leaves a place empty), as rank_<name> columns. A candidate named in two places
+    makes the ranking unusable (UNUSABLE is set): it cannot be read as an order."""
+    first, twice = {}, False
+    for k, who in enumerate(chosen, start=1):
+        if not who or who == NO_ONE:
+            continue
+        if who not in names:
+            sys.exit(f"Row {line} of the export ranks {who!r}, who is not a candidate.")
+        if who in first:
+            twice = True
+        else:
+            first[who] = k
+    row = {f"rank_{n}": str(first[n]) if n in first else "" for n in names}
+    if twice:
+        row[UNUSABLE] = "yes"
+    return row
 
 
 DEMO = """id,yes_Ana,rank_Ana,yes_Ben,rank_Ben,yes_Cruz,rank_Cruz

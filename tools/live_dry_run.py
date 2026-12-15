@@ -7,8 +7,8 @@ new folder, so every call lands in that folder's audit log as in a real vote:
 
   check the credentials; build the ballot and check it; load a voter list of three
   placeholder addresses (@example.edu: nobody is emailed, and no invitation is sent); open
-  the ballot; record three test ballots through Qualtrics' API (a full ranking, a partial
-  one, an abstention); close; download; count, and compare the result with what the
+  the ballot; record three test ballots through Qualtrics' API (a full ranking; a partial
+  one, with an abstention; another partial one); close; download; count, and compare the result with what the
   counting rule gives for those three ballots; seal the record, which deletes the survey
   and the contact list from Qualtrics; check with Qualtrics that both are gone; verify.
 
@@ -34,7 +34,6 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-import config
 import fake_qualtrics
 import tally
 import textout
@@ -62,25 +61,34 @@ def expected():
 
 
 def ballot_values(definition, ballot):
-    """A ballot as the values Qualtrics records: each Yes/No question's choice number, and
-    the ranking's rank for each candidate ranked, keyed by Qualtrics' own question ids."""
-    values = {"finished": 1}
+    """A ballot as the values Qualtrics records, keyed by Qualtrics' own question ids: each
+    Yes/No question's choice number, and at each place in the ranking the choice number of
+    the candidate ranked there (No one where nobody is). Each later place carries its
+    choices forward from the place before, and so from the 1st, so its numbers are the 1st
+    place's: an export of a carried question gives the source's number (seen in Qualtrics'
+    own exports). That the API takes it so, and that the labelled export then names the
+    candidate, is part of what this run proves."""
+    from qualtrics import NO_ONE, OFFER_MARK, PLACE_RE
+    at = {k: name for name, k in ballot["rank"].items()}
+    values, places, first = {"finished": 1}, {}, {}
     for qid, q in (definition.get("Questions") or {}).items():
         choices = {c["Display"]: cid for cid, c in (q.get("Choices") or {}).items()}
-        if q.get("QuestionType") == "MC":
-            name = q["QuestionText"].split("extending an offer to", 1)[1].strip().rstrip("?")
+        text = q.get("QuestionText") or ""
+        place = PLACE_RE.search(text.strip())
+        if q.get("QuestionType") == "MC" and OFFER_MARK in text:
+            name = text.split(OFFER_MARK, 1)[1].strip().rstrip("?")
             values[qid] = int(choices[ballot["yes"][name]])
-        elif q.get("QuestionType") == "RO":
-            for name, rank in ballot["rank"].items():
-                values[f"{qid}_{choices[name]}"] = rank
+        elif q.get("QuestionType") == "MC" and place:
+            places[qid] = int(place.group(1))
+            if places[qid] == 1:
+                first = choices
+    for qid, k in places.items():
+        values[qid] = int(first[at.get(k, NO_ONE)])
     return values
 
 
 def main():
     textout.utf8()
-    # Starting a vote remembers its operator for the window to pre-fill next time; the dry
-    # run's made-up operator must not replace the real one.
-    config.remember_operator = lambda name: None
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--folder", required=True, help="a new folder for this run's record")

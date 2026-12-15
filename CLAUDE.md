@@ -1,6 +1,7 @@
 # Working on Faculty Vote
 
-Python standard library only. The repository is **public**.
+Python standard library, plus `keyring` (MIT) for the Qualtrics keys. The repository is
+**public**.
 
 **The environment is `~/.venvs/faculty-vote`**, made by `venv-setup` in this folder from
 `pyproject.toml`: Python 3.12 (from `.python-version`) and the build group's PyInstaller.
@@ -41,8 +42,10 @@ None touches the network. All must pass before a commit; CI only confirms them.
   `pdx1`. The token endpoint refuses the whole request if any one requested scope is not
   granted, so never add a speculative scope to `SCOPES`.
 - **The call sequence in `qualtrics.py` is the one proven live** (routes, request bodies,
-  security settings, `type: "Individual"` distributions). Change it only with a reason, and
-  re-run `test_qualtrics.py`.
+  security settings, `type: "Individual"` distributions), except what its opening comment
+  lists as not yet proven (the ranking's place questions, their pages and carry forward,
+  the per-mailing invitation text).
+  Change it only with a reason, and re-run `test_qualtrics.py`.
 - **The seven verification checks are the point of the whole thing.** After changing
   `tally.py`, `session.py` or `audit.py`, run `test_audit.py`: its eight forgery attempts
   include one that rewrites the result and recomputes the whole hash chain, caught only by
@@ -52,6 +55,18 @@ None touches the network. All must pass before a commit; CI only confirms them.
   names or addresses with ballots, no IP addresses, no times of voting, no per-voter status
   from Qualtrics, and no sharing of a ballot with anyone. Sealing the record deletes the
   survey and the voter list from Qualtrics, and nothing is sealed if that fails; keep it so.
+- **No Qualtrics key is ever built into the program** (Sam, 14 December 2026): the
+  installers are public, and a key inside them, encrypted or not, can be read out. The keys
+  are typed once per computer and kept, only if the operator agrees after the connection
+  check passes, in the system's store through `keystore.py` (macOS Keychain, Windows
+  Credential Manager); Forget them… removes them. No key in a file of the program's own, a
+  log, a vote's folder or an error message. Tests call `keystore.use_memory()`, so they
+  never touch the real Keychain.
+- **Nothing leaves Qualtrics until the record here verifies** (Sam, 14 December 2026).
+  `VoteRun.archive()` runs `verify_audit` on the unsealed folder first, and on any FAIL
+  deletes nothing and seals nothing: Qualtrics holds the only other copy of the ballots.
+  The order is verify, delete, seal, verify again. Abandoning is the exception: it deletes
+  at once, since that vote's ballots never count.
 - **Every voter's address must be an OSU name.# address** (Sam, 8 December 2026):
   `votecontrol.OSU_ADDRESS`, a name (hyphen or apostrophe allowed), a dot and a number of
   any length, at osu.edu. Not exactly four digits: OSU's own example is brutus.1, and real
@@ -62,6 +77,18 @@ None touches the network. All must pass before a commit; CI only confirms them.
   `confirm_sent` passes only when Qualtrics' totals for the mailing show every invitation
   sent and none failed, bounced, blocked or skipped. It reads totals only: never a
   distribution's per-person history, which would show who has voted.
+- **Every mailing's text is its own** (14 December 2026). Qualtrics blocks an email
+  identical to one it sent the same address in the last 12 hours, even from another
+  mailing, so `votecontrol.invitation_html` names the vote and carries the ballot's reference
+  and the sending time. Never go back to one fixed text: a revote, or a second vote the same
+  day, would be blocked whole. The text is the same for every voter.
+- **The flow has no loops** (Sam, 14 December 2026). `Session.can()` refuses a step done
+  once (invite, confirm_sent after a pass, preflight after a pass, download, count); the
+  voter list may be loaded again until the ballot opens, and the list it replaces is deleted
+  from Qualtrics. A vote that cannot go on is abandoned (`VoteRun.abandon`: deletes its survey
+  and every contact list it made, records why), never left as a dead end. The window's task
+  buttons are numbered, light coral until done and light yellow once done, and the window
+  moves to the next tab when a tab's tasks are complete.
 - **Only what has been sent to Qualtrics is proven.** The stand-in accepts what it is told
   to; 3.0.1's ranking question passed every offline test and Qualtrics refused it. After
   changing any request, Sam runs `tools/live_dry_run.py` (it needs the credentials), and

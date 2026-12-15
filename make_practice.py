@@ -3,9 +3,12 @@
 make_practice.py — build the dry-run practice materials.
 
 Writes into ./practice:
-  voters_practice.csv              24 fictional voters (example.edu addresses)
-  voters_practice_rank_vote.csv    the 24 minus 2, for the senior-rank vote
-  export_<scenario>.csv            simulated Qualtrics exports, in the real export layout
+  voters_practice.csv              25 fictional voters (example.edu addresses)
+  voters_practice_rank_vote.csv    the first 15 of them, for the senior-rank vote
+  export_<scenario>.csv            simulated Qualtrics exports, in the real export layout:
+                                   a question per place in the ranking (since 14 Dec 2026)
+  export_1_clear_winner_rank_order.csv   scenario 1 in the older layout (one Rank Order
+                                   question), so the tests prove older records still count
   tallypy_<scenario>.csv           the same ballots in tally.py's simpler format
 Everything is deterministic: rerunning it reproduces the same files byte for byte.
 """
@@ -42,13 +45,33 @@ META_TEXT = ["Start Date", "End Date", "Response Type", "Progress", "Duration (i
              "Finished", "Recorded Date", "Response ID", "Distribution Channel", "User Language"]
 
 
-def export_rows(cands, ballots, seed):
-    """Build a Qualtrics-style export: 3 header rows then one row per ballot."""
+RANK_INTRO = ("Rank the candidates in order of preference, one place per page, starting "
+              "with your first choice. Each later page lists only the candidates you have "
+              "not yet ranked. To rank fewer, leave the remaining places empty, or choose "
+              "No one.")
+
+
+def ordinal(k):
+    return f"{k}{'th' if 10 <= k % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(k % 10, 'th')}"
+
+
+def export_rows(cands, ballots, seed, form="places"):
+    """Build a Qualtrics-style export: 3 header rows then one row per ballot. form="places"
+    is the ballot since 14 December 2026, a question per place in the ranking, each holding
+    the candidate chosen there (or No one, or blank); "rank_order" is the older ballot, one
+    Rank Order question with a column per candidate holding its rank."""
     rng = random.Random(seed)
-    qcols = [f"Q{i + 1}" for i in range(len(cands))] + [f"Q{len(cands) + 1}_{i + 1}" for i in range(len(cands))]
-    qtext = ([f"Do you support extending an offer to {c}?" for c in cands] +
-             [f"Rank the candidates in order of preference (1 = most preferred). "
-              f"You may leave a candidate unranked. - {c}" for c in cands])
+    n = len(cands)
+    if form == "places":
+        qcols = [f"OFFER{i + 1}" for i in range(n)] + [f"PLACE{k}" for k in range(1, n + 1)]
+        qtext = ([f"Do you support extending an offer to {c}?" for c in cands] +
+                 [(f"{RANK_INTRO}<br><br>" if k == 1 else "") + f"Your {ordinal(k)} choice"
+                  for k in range(1, n + 1)])
+    else:
+        qcols = [f"Q{i + 1}" for i in range(n)] + [f"Q{n + 1}_{i + 1}" for i in range(n)]
+        qtext = ([f"Do you support extending an offer to {c}?" for c in cands] +
+                 [f"Rank the candidates in order of preference (1 = most preferred). "
+                  f"You may leave a candidate unranked. - {c}" for c in cands])
     rows = [META + qcols, META_TEXT + qtext,
             [f'{{"ImportId":"{c.lower()}"}}' for c in META] +
             [f'{{"ImportId":"{c}"}}' for c in qcols]]
@@ -60,13 +83,25 @@ def export_rows(cands, ballots, seed):
         fmt = "%Y-%m-%d %H:%M:%S"
         meta = [start.strftime(fmt), end.strftime(fmt), "IP Address", 100, dur, "True",
                 end.strftime(fmt), f"R_practice{i:04d}", "email", "EN"]
-        rows.append(meta + [yes.get(c, "") for c in cands] + [rank.get(c, "") for c in cands])
+        if form == "places":
+            # An empty place is blank, but on odd rows the first empty one is No one: both
+            # mean nobody. No one can be chosen once only, as later places no longer offer it.
+            at = {k: c for c, k in rank.items()}
+            ranking = [at.get(k, "") for k in range(1, n + 1)]
+            if i % 2 and "" in ranking:
+                ranking[ranking.index("")] = "No one"
+        else:
+            ranking = [rank.get(c, "") for c in cands]
+        rows.append(meta + [yes.get(c, "") for c in cands] + ranking)
     return rows
 
 
 def write_scenario(tag, cands, ballots, seed=1):
     with open(f"{OUT}/export_{tag}.csv", "w", newline="", encoding="utf-8") as fh:
         csv.writer(fh).writerows(export_rows(cands, ballots, seed))
+    if tag == "1_clear_winner":
+        with open(f"{OUT}/export_{tag}_rank_order.csv", "w", newline="", encoding="utf-8") as fh:
+            csv.writer(fh).writerows(export_rows(cands, ballots, seed, form="rank_order"))
     with open(f"{OUT}/tallypy_{tag}.csv", "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow([f"{p}_{c.split()[0]}" for c in cands for p in ("yes", "rank")])

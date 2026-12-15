@@ -1,8 +1,8 @@
 """
 guide.py — what the person running a vote does, step by step: the one place for that text.
 
-The window shows it tab by tab (a "Guide me through this tab" button on each tab, and a box
-to have each tab's guide start as it is reached), the "Begin a new vote" dialog shows its
+The window shows it tab by tab (a "Guide me through this tab" button on each tab, and Show
+the guide, which shows or hides the guide on every tab), the "Begin a new vote" dialog shows its
 part, and the one-page Quick Guide shipped with the program is made from it. So the three
 always agree. Nothing here imports tkinter.
 
@@ -40,36 +40,47 @@ GUIDES = (
     TabGuide("start", "Start", (
         Step("Get the Qualtrics client id and secret",
              "They come from the department's Qualtrics administrator and let this program "
-             "act for the department's Qualtrics account. Keep them private: the program "
-             "holds them only while it is open, and never writes them down.", before=True),
+             "act for the department's Qualtrics account. Keep them private. Once they "
+             "work, the program can keep them in this computer's secure store (the Mac's "
+             "Keychain, or Windows' Credential Manager).", before=True),
         Step("Have ready what the vote needs",
              "The candidates' names as they should appear on the ballot; how many faculty may "
-             "vote; the voter list (the Voters tab says how to make it); and a new, empty "
-             "folder for this vote's records, somewhere that is backed up.", before=True),
+             "vote; the voter list (the Voters tab says how to make it); and a new folder for "
+             "this vote's records (empty, or holding only its voter list), somewhere that is "
+             "backed up.", before=True),
         Step("Type your name",
              "It goes on every entry in the record as the person running the vote.",
              points_to="operator"),
         Step("Enter the client id and secret",
-             "Paste them into their two boxes. The data centre stays pdx1.",
+             "Paste them into their two boxes, unless they are filled in already. The data "
+             "centre stays pdx1.",
              points_to="client_id"),
         Step("Check the connection",
              "Click Check the connection. The box at the bottom of the window should say the "
-             "credentials are good.", points_to="check"),
+             "credentials are good. The first time, it offers to keep them on this computer.",
+             points_to="check"),
         Step("Begin the vote",
              "Click Begin a new vote… and fill in the folder, the vote's name, the candidates "
              "and how many may vote. To carry on with a vote already started, click Open a "
              "vote already under way… instead.", step="create", points_to="new"),
+        Step("If a vote cannot go on",
+             "If its invitations did not all go out, or its ballot keeps failing its check, "
+             "click Abandon this vote… and say why. It deletes the vote from Qualtrics and "
+             "clears the window; then begin it again, from scratch. (Abandoning a revote "
+             "returns instead to the vote it was for, where a new revote can be started.)",
+             step="abandon",
+             points_to="abandon"),
     )),
     TabGuide("build", "Build", (
         Step("Create the ballot",
              "Click Create the ballot in Qualtrics. It makes the survey: a Yes/No/Abstain "
-             "question for each candidate and one ranking question, with the security "
+             "question for each candidate and a ranking question for each place, each on a "
+             "page of its own listing only the candidates not yet ranked, with the security "
              "settings applied.", step="build", points_to="build"),
         Step("Check the ballot",
              "Click Check the ballot. Every line should say ok, and nothing reaches any voter "
              "until it does. If a line fails, wait a minute and check again. If it still "
-             "fails, this ballot cannot be used: copy the log (the Copy button) to whoever "
-             "looks after the program, and begin the vote again in a new folder.",
+             "fails, abandon the vote (on the Start tab) and begin it again.",
              step="preflight", points_to="preflight"),
     )),
     TabGuide("voters", "Voters", (
@@ -77,22 +88,22 @@ GUIDES = (
              "An Excel workbook (.xlsx) or a CSV file with one row for each faculty member "
              "who may vote, and a column headed Email. Every address must be the voter's "
              "OSU name.# address, such as rivera.1234@osu.edu. Columns for first and last "
-             "name are used if they are there. Each voter once, and nobody else. Keep it in "
-             "this "
-             "vote's folder. An old .xls file must first be saved as .xlsx. For a short "
-             "list, no file is needed: the addresses can be typed in.", before=True),
+             "name are used if they are there. Each voter once, and nobody else. It can be "
+             "anywhere: loading it copies it into this vote's folder. An old .xls file must "
+             "first be saved as .xlsx. For a short list, no file is needed: the addresses "
+             "can be typed in.", before=True),
         Step("Choose the file, or type the addresses",
-             "Click Choose… and pick the list. Or click Type the addresses instead… and "
-             "enter them one per line; they are saved as a file in this vote's folder.",
-             points_to="typevoters"),
+             "Click Choose the voter list… and pick it. Or click Type the addresses "
+             "instead… and enter them one per line; they are saved in this vote's folder.",
+             points_to="choose"),
         Step("Look at it first",
              "Click Look at the file first. The box at the bottom says how many voters it "
              "found and names any row it cannot use. The number should be how many may vote.",
              points_to="preview"),
         Step("Load the voters",
              "Click Load them into Qualtrics. If any address is not an OSU name.# address, "
-             "the list opens for you to correct it first. They go into a contact list kept "
-             "for this vote only.", step="load_voters", points_to="loadvoters"),
+             "the list opens for you to correct it first. Until the ballot opens, a list "
+             "can be loaded again to correct it.", step="load_voters", points_to="loadvoters"),
     )),
     TabGuide("run", "Run", (
         Step("Tell the faculty",
@@ -107,14 +118,15 @@ GUIDES = (
              "works once. This cannot be undone.", step="invite", points_to="invite"),
         Step("Check they were sent",
              "A minute later, click Check they were sent. The ballot can be closed only once "
-             "Qualtrics reports every invitation sent, none failed or bounced.",
+             "Qualtrics reports every invitation sent. If some never went out, the program "
+             "offers to abandon the vote, to begin again.",
              step="confirm_sent", points_to="checksent"),
         Step("Watch the count",
              "Click Refresh the count whenever you like. It shows how many have voted and "
              "whether the quorum is met.", points_to="progress"),
         Step("Close the ballot",
              "At the agreed time, click Close the ballot. Anyone who has not voted can no "
-             "longer do so.", step="close", points_to="close"),
+             "longer do so. This cannot be undone.", step="close", points_to="close"),
     )),
     TabGuide("result", "Result", (
         Step("Download the ballots",
@@ -135,20 +147,22 @@ GUIDES = (
     TabGuide("revote", "Revote", (
         Step("Only if the result asks for one",
              "A revote is needed only when candidates are level on all three tests. The "
-             "Result tab says so when it happens.", before=True),
+             "Result tab says so when it happens. There is one revote at most: if the "
+             "revote is still tied, the chair decides.", before=True),
         Step("Start the revote",
              "Click Start the revote. It is a new ballot between the tied candidates, kept "
              "inside this vote's folder.", step="revote", points_to="revote"),
         Step("Run it like the first",
-             "Go through the Build, Voters, Run and Result tabs again for the revote. The "
-             "same voter list can be used."),
+             "Go through the Build, Voters, Run, Result and Record tabs again for the revote, "
+             "and seal it. The same voter list can be used. The program then returns to the "
+             "first vote: seal that too."),
     )),
     TabGuide("rec", "Record", (
         Step("Seal and verify the record",
-             "Click Seal and verify the record, and confirm. It deletes the ballot and the "
-             "voter list from Qualtrics (the ballots are kept in this vote's folder), then "
-             "must say VERIFIED. If Qualtrics cannot delete them, nothing is sealed: try "
-             "again.", step="archive", points_to="archive"),
+             "Click Seal and verify the record, and confirm. It checks the record in this "
+             "folder first; only if it verifies does it delete the ballot and the voter list "
+             "from Qualtrics. It must then say VERIFIED. If Qualtrics cannot delete them, "
+             "nothing is sealed: try again.", step="archive", points_to="archive"),
         Step("Read the audit report",
              "Open the audit report shows every action, who took it and when.",
              points_to="openaudit"),
@@ -160,8 +174,8 @@ GUIDES = (
 
 #: The "Begin a new vote" dialog's part.
 NEW_VOTE = (
-    Step("Folder", "A new, empty folder for this vote, somewhere that is backed up. "
-                   "Everything about the vote is kept there."),
+    Step("Folder", "A new folder for this vote (empty, or holding only its voter list), "
+                   "somewhere that is backed up. Everything about the vote is kept there."),
     Step("Name", "What the vote is called. Voters see it in the email's subject."),
     Step("Candidates", "One per line, as they should appear on the ballot: two to six."),
     Step("How many may vote", "The number of eligible faculty; the quorum is worked out from "
@@ -170,13 +184,14 @@ NEW_VOTE = (
 
 #: The Quick Guide's last section.
 GOOD_TO_KNOW = (
-    ("Under each tab's buttons, a strip names what is still to do there. When the tab's "
-     "tasks are complete it turns green, and a Next button leads to the next tab. A step "
-     "taken out of order is refused, and the refusal is recorded."),
+    ("Each tab's tasks are numbered buttons: light coral until done, light yellow once "
+     "done. A task that cannot be taken again is then switched off; the voter list can be "
+     "corrected until the ballot opens. When a tab's tasks are complete, the program moves "
+     "to the next tab."),
     ("Everything is written to the vote's folder as it happens. To carry on another day, or "
      "on another computer, use Open a vote already under way… on the Start tab."),
-    ("If anything goes wrong, the box at the bottom of the window says what. The Copy button "
-     "copies it, to send to whoever looks after the program."),
+    ("If anything goes wrong, the box at the bottom of the window says what, and Copy "
+     "copies it."),
     ("In the program, the guide at the top of each tab explains each step in turn, and "
      "opens by itself. Hide the guide hides it on every tab; Show the guide, at the bottom "
      "of the window, brings it back."),
@@ -191,7 +206,8 @@ TAB_OF_STEP = {s.step: g.tab for g in GUIDES for s in g.steps if s.step}
 #: The buttons a tab needs clicked before its tasks are complete, in order (keys of the
 #: window's buttons). Every other button on the tab is optional.
 REQUIRED = {"start": ("check", "new"), "build": ("build", "preflight"),
-            "voters": ("loadvoters",), "run": ("open_ballot", "invite", "checksent", "close"),
+            "voters": ("choose", "loadvoters"),
+            "run": ("open_ballot", "invite", "checksent", "close"),
             "result": ("download", "count"), "revote": ("revote",), "rec": ("archive",)}
 #: The session step each of those buttons completes.
 STEP_OF_BUTTON = {"build": "build", "preflight": "preflight", "loadvoters": "load_voters",
@@ -200,19 +216,24 @@ STEP_OF_BUTTON = {"build": "build", "preflight": "preflight", "loadvoters": "loa
                   "download": "download", "count": "count", "archive": "archive"}
 #: How a task is named in "Still to do", where the button's own words would not do.
 TASK_NAME = {"new": "Begin a new vote, or open one already under way",
+             "choose": "Choose the voter list, or type it",
              "checksent": "Check the invitations were sent"}
 AFTER = {"start": "build", "build": "voters", "voters": "run", "run": "result"}
 
 
-def button_state(key, vote_open, connected, done, result=None, revotes=()):
+def button_state(key, vote_open, connected, done, result=None, revotes=(),
+                 voters_chosen=False, abandoned=False, is_revote=False):
     """'todo', 'done' or 'idle' for one of the window's buttons: is its task still to do,
-    done, or not a task at present? Optional buttons are always 'idle'."""
+    done, or not a task at present? Optional buttons are always 'idle'. revotes: those not
+    abandoned. is_revote: the vote open is itself the revote, which has none of its own."""
     if key == "check":
         return "done" if connected else "todo"
     if key in ("new", "open"):
-        return "done" if vote_open else "todo"
+        return "done" if vote_open and not abandoned else "todo"
+    if key == "choose":
+        return "done" if voters_chosen or "load_voters" in done else "todo"
     if key == "revote":
-        if not (result and result.get("tied")):
+        if is_revote or not (result and result.get("tied")):
             return "idle"                             # nothing is tied: no revote to start
         return "done" if revotes else "todo"
     if key == "checksent" and "close" in done:
@@ -222,7 +243,8 @@ def button_state(key, vote_open, connected, done, result=None, revotes=()):
     return "idle"
 
 
-def tab_status(tab, vote_open, connected, done, result=None, revotes=()):
+def tab_status(tab, vote_open, connected, done, result=None, revotes=(),
+               voters_chosen=False, abandoned=False, is_revote=False):
     """Where a tab stands, for the strip under its buttons:
 
     {"state": "todo" | "done" | "idle", "todo": the buttons still to click, "next": the tab
@@ -234,10 +256,15 @@ def tab_status(tab, vote_open, connected, done, result=None, revotes=()):
 
     if tab != "start" and not vote_open:
         return out("idle", "Begin or open a vote on the Start tab first.")
-    tied = bool(result and result.get("tied"))
+    if tab != "start" and abandoned:
+        return out("idle", "This vote was abandoned. Begin it again on the Start tab.")
+    tied = bool(result and result.get("tied")) and not is_revote
     if tab == "revote":
         if not result:
             return out("idle", "Nothing to do here unless the result calls for a revote.")
+        if is_revote and result.get("tied"):
+            return out("done", "Still tied after the revote. The procedure allows one revote, "
+                               "so the chair decides: seal the record.", nxt="rec")
         if not tied:
             return out("done", "No revote is needed for this vote.", nxt="rec")
         if not revotes:
@@ -245,12 +272,13 @@ def tab_status(tab, vote_open, connected, done, result=None, revotes=()):
         return out("done", "The revote has been started. It is a vote of its own, in a folder "
                            "inside this one.", nxt="rec")
     todo = [k for k in REQUIRED[tab]
-            if button_state(k, vote_open, connected, done, result, revotes) != "done"]
+            if button_state(k, vote_open, connected, done, result, revotes, voters_chosen,
+                            abandoned, is_revote) != "done"]
     if todo:
         return out("todo", "Still to do on this tab:", todo=todo)
     if tab == "rec":
-        return out("done", "The vote is finished: its record is sealed and verified, and it "
-                           "has been deleted from Qualtrics.")
+        return out("done", "The vote is finished: its record is sealed, and the vote has "
+                           "been deleted from Qualtrics.")
     nxt = ("revote" if tied else "rec") if tab == "result" else AFTER[tab]
     return out("done", "Tab tasks complete.", nxt=nxt)
 
@@ -306,7 +334,7 @@ def quick_guide_html():
 </style></head><body>
 <h1>{e(version.APP_NAME)} — Quick Guide</h1>
 <p class="sub">Version {e(version.__version__)}. Running a faculty-candidate vote, start to
-finish. The program's tabs follow the same order, and only the next button you may use is
+finish. The program's tabs follow the same order, and only the buttons you may use now are
 live.</p>
 <h2>Before the day</h2>
 <ul>"""]
@@ -315,7 +343,8 @@ live.</p>
     out.append("</ul>\n<h2>On the day, tab by tab</h2>\n<ol>")
     for n, g in enumerate(GUIDES, start=1):
         steps = [s.title for s in g.steps if not s.before]
-        extra = " <i>(only if the result asks for one)</i>" if g.tab == "revote" else ""
+        extra = (" <i>(only if the result asks for one; one revote at most, then the chair "
+                 "decides)</i>" if g.tab == "revote" else "")
         out.append(f'<li><span class="tab">{e(g.name)}:</span> '
                    f'{e(" · ".join(steps))}.{extra}</li>')
     out.append("</ol>\n<h2>Good to know</h2>\n<ul>")

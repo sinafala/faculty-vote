@@ -11,6 +11,7 @@ Needs a screen. On a machine without one:   xvfb-run -a python3 test_gui.py
 
     python3 test_gui.py
 """
+import json
 import os
 import sys
 import tempfile
@@ -60,6 +61,10 @@ def main():
     mb.askyesno = lambda *a, **k: True
 
     import ballot_app
+    import keystore
+    keystore.use_memory()                     # never the computer's real Keychain
+    for k in ("QUALTRICS_CLIENT_ID", "QUALTRICS_CLIENT_SECRET", "QUALTRICS_BASE_URL"):
+        os.environ.pop(k, None)
     try:
         root = tk.Tk()
     except tk.TclError as e:
@@ -101,6 +106,11 @@ def main():
         return next(k for k, (_, e) in ballot_app.STRIP.items()
                     if box.cget("highlightbackground") == e)
 
+    def task(key):
+        """Where a task's button stands: (its words, 'todo' or 'done', live?)."""
+        b = app.buttons[key][0]
+        return b.cget("text"), b.where, live(key)
+
     def guide_text(key):
         """Everything the tab's guide panel shows, as one string."""
         out = []
@@ -115,8 +125,11 @@ def main():
         walk(app.guides[key].frame)
         return " | ".join(out)
 
+    import guide as guide_mod
     try:
         print("\nBefore a vote is open")
+        check("with no keys kept, the key boxes are empty and Forget them… is greyed",
+              app.typed_keys() == ("", "") and app.forget_btn.instate(["disabled"]))
         check("no step button is live",
               not any(live(k) for k, (_, s) in app.buttons.items() if s))
         check("the banner says so", "No vote open" in app.title_lbl.cget("text"))
@@ -127,10 +140,26 @@ def main():
               and "Check the connection" in strip_text("start")
               and "Begin a new vote" in strip_text("start"), strip_text("start"))
         check("its strip is gold while tasks remain", strip_state("start") == "todo")
-        check("the task buttons are plain buttons, with no coloured edge round them",
-              all(isinstance(b.master, ttk.Frame) for b, _ in app.buttons.values()),
-              ", ".join(k for k, (b, _) in app.buttons.items()
-                        if not isinstance(b.master, ttk.Frame)))
+        tasks = {t: [app.buttons[k][0].cget("text") for k in guide_mod.REQUIRED[t]]
+                 for t in guide_mod.REQUIRED}
+        check("each tab's tasks are numbered buttons, in the order they are done",
+              all(isinstance(app.buttons[k][0], ballot_app.TaskButton)
+                  and app.buttons[k][0].cget("text").startswith(f"{i}  ")
+                  for t in guide_mod.REQUIRED
+                  for i, k in enumerate(guide_mod.REQUIRED[t], start=1)), str(tasks))
+        check("the Start tab's are 1 Check the connection, 2 Begin a new vote",
+              tasks["start"] == ["1  Check the connection", "2  Begin a new vote…"],
+              str(tasks["start"]))
+        check("a task still to do is light coral, in dark ink that reads in dark mode too",
+              task("check")[1] == "todo"
+              and app.buttons["check"][0].lbl.cget("bg") == ballot_app.TASK["todo"][0]
+              and app.buttons["check"][0].lbl.cget("fg") == ballot_app.INK)
+        check("one that cannot be used yet is greyed", not live("build")
+              and app.buttons["build"][0].lbl.cget("fg") == ballot_app.GREYED)
+        check("the other buttons are plain",
+              all(isinstance(app.buttons[k][0], ttk.Button)
+                  for k in ("open", "abandon", "typevoters", "preview", "progress",
+                            "checkdata", "openreport", "openaudit", "openfolder")))
         check("there is no Next button yet", "start" not in app.next_btns)
         check("the other tabs say to begin a vote first",
               "Begin or open a vote on the Start tab first" in strip_text("build"))
@@ -233,11 +262,16 @@ def main():
               root.focus_lastfor() is app.fields["operator"], str(root.focus_lastfor()))
         g.back()
         check("Back goes back", g.i == 1)
-        while g.i < n_start - 1:
+        while g.g.steps[g.i].title != "Begin the vote":
             g.next()
         pump()
         check("beginning the vote is marked as the thing to do now",
               "Begin the vote   ← do this now" in guide_text("start"))
+        g.next()
+        pump()
+        check("its last step is the way out of a vote that cannot go on",
+              "If a vote cannot go on" in guide_text("start")
+              and "Abandon this vote" in guide_text("start"))
         check("the last step finishes", "Finish" in guide_text("start"))
         check("it offers to hide the guide", "Hide the guide" in guide_text("start"))
         g.next()
@@ -293,6 +327,12 @@ def main():
         app.do_build()
         settle()
         check("the ballot is built", app.run.state == "built", app.run.state)
+        check("its task turns light yellow, and is switched off: it is done once",
+              task("build")[1:] == ("done", False)
+              and app.buttons["build"][0].lbl.cget("bg") == ballot_app.TASK["done"][0],
+              str(task("build")))
+        check("the next task, 2 Check the ballot, is live and still coral",
+              task("preflight") == ("2  Check the ballot", "todo", True), str(task("preflight")))
         check("opening the ballot is still locked", not live("open_ballot"))
         check("the line by the log names the step it reports",
               app.state_lbl.cget("text") == "Building the ballot: finished.",
@@ -317,6 +357,12 @@ def main():
         app.do_preflight()
         settle()
         check("the checks are shown on screen", "ok" in app.checks.get("1.0", "end"))
+        pump()
+        check("with the Build tab's tasks complete, the window moves to the Voters tab "
+              "by itself", app.current_tab() == "voters", str(app.current_tab()))
+        check("and says so", "on to the Voters tab" in app.log.get("1.0", "end"))
+        check("a ballot that passed its check cannot be checked again",
+              task("preflight")[1:] == ("done", False))
         check("the ballot passed", app.run.state == "preflighted", app.run.state)
         check("now the voters can be loaded", live("loadvoters"))
         check("the Build tab's tasks are complete, and Next leads to Voters",
@@ -388,19 +434,31 @@ def main():
         app.do_load_voters()
         settle()
         check("the voters are loaded", app.run.state == "voters_loaded", app.run.state)
+        pump()
+        check("choosing the list and loading it are both done (light yellow)",
+              task("choose")[1] == "done" and task("loadvoters")[1] == "done")
+        check("and the window has moved on to the Run tab", app.current_tab() == "run",
+              str(app.current_tab()))
+        check("the list can still be loaded again, to correct it, until the ballot opens",
+              live("loadvoters") and live("choose"))
 
         app.do_open_ballot()
         settle()
         check("the ballot opens", app.run.state == "open", app.run.state)
+        check("now the voter list can no longer be changed",
+              not live("loadvoters") and not live("choose") and not live("typevoters"))
         app.do_invite()
         settle()
         check("the invitations go out", app.run.state == "invited", app.run.state)
+        check("sending is done once: its button is switched off",
+              task("invite")[1:] == ("done", False))
         check("closing waits until they are checked as sent", not live("close"))
         check("the Run tab names that check as still to do",
               "Check the invitations were sent" in strip_text("run"), strip_text("run"))
         app.do_check_sent()
         settle()
         check("once every one is reported sent, the ballot can be closed", live("close"))
+        check("and the check is done, not offered again", task("checksent")[1:] == ("done", False))
         app.do_progress()
         settle()
         check("the count is displayed", "have voted" in app.count_lbl.cget("text"),
@@ -409,6 +467,9 @@ def main():
         app.do_close()
         settle()
         check("the ballot closes", app.run.state == "closed", app.run.state)
+        pump()
+        check("and the window moves to the Result tab", app.current_tab() == "result",
+              str(app.current_tab()))
 
         app.do_download()
         settle()
@@ -418,6 +479,11 @@ def main():
         app.do_count()
         settle()
         check("they are counted", app.run.state == "counted", app.run.state)
+        pump()
+        check("downloading and counting are each done once", task("download")[1:] ==
+              ("done", False) and task("count")[1:] == ("done", False))
+        check("with no tie, the window moves to the Record tab", app.current_tab() == "rec",
+              str(app.current_tab()))
         check("the result appears on screen",
               "Ana Rivera" in app.result_txt.get("1.0", "end"))
         check("after a clear result, the Result tab's Next leads to Record",
@@ -440,18 +506,157 @@ def main():
               and "Seal and verify the record   ← do this now" in guide_text("rec"),
               guide_text("rec")[:80])
 
+        sealed, told = app.run, []
+        mb.showinfo = lambda t, m=None, **k: told.append(str(m))
+        app.typed_voters = "rivera.1234@osu.edu"  # as if typed in for this vote
         app.do_archive()
         settle()
-        check("the record is sealed", app.run.state == "archived", app.run.state)
-        check("the window reports it verified", "VERIFIED" in app.rec_txt.get("1.0", "end"))
-        check("the Record tab says the vote is finished, and offers no Next",
-              "The vote is finished" in strip_text("rec") and "rec" not in app.next_btns,
+        mb.showinfo = lambda t, m=None, **k: None
+        check("the record is sealed", sealed.state == "archived", sealed.state)
+        check("the program says it verified, and where its folder is",
+              bool(told) and "record verified" in told[-1] and sealed.folder in told[-1],
+              told[-1][:70] if told else "nothing said")
+        check("then the window is cleared, as when the program starts",
+              app.run is None and app.operator.get() == "" and app.current_tab() == "start"
+              and app.title_lbl.cget("text") == "No vote open" and not app.connected)
+        check("nothing of the vote is left in it: the log, the checks, the result, the record",
+              not any(w.get("1.0", "end").strip()
+                      for w in (app.log, app.checks, app.result_txt, app.rec_txt)))
+        check("nor the voter list, the typed addresses, the subject or the candidates",
+              app.voters_path.get() == "" and app.typed_voters == "" and app.subject.get() == ""
+              and app.cand_lbl.cget("text") == "" and app.count_lbl.cget("text") == "")
+        check("the keys are as at the start: those kept, or none",
+              (app.client_id.get(), app.secret.get()) == (keystore.load() or ("", "")))
+        check("every tab waits for a vote to be begun or opened, with no step live",
+              "Begin or open a vote" in strip_text("rec")
+              and not any(live(k) for k, (_, s) in app.buttons.items() if s),
               strip_text("rec"))
-        check("every tab's strip is now green, or grey where it has no task",
-              all(strip_state(t) in ("done", "idle") for t in app.strips),
-              ", ".join(t for t in app.strips if strip_state(t) == "todo"))
-        check("every step is now spent",
-              not any(live(k) for k, (_, s) in app.buttons.items() if s))
+
+        print("\nA vote whose invitations do not all go out is abandoned, and begun again")
+        app.operator.set(ADMIN)               # the next operator types their name, as always
+        app.run = VoteRun.start(records, "GUI vote, second", NAMES, 25, ADMIN,
+                                "CID", "SECRET", "pdx1", url)
+        app.voters_path.set("")
+        app.refresh()
+        app.do_build()
+        settle()
+        app.do_preflight()
+        settle()
+        app.voters_path.set(v)                # the same 25 voters as the vote above
+        app.do_load_voters()
+        settle()
+        app.do_open_ballot()
+        settle()
+        app.do_invite()
+        settle()
+        fake_qualtrics.MODE = "bounce"        # one address does not accept its invitation
+        sid2 = app.run.s.meta["survey_id"]
+        gone, told = app.run, []
+        mb.showinfo = lambda t, m=None, **k: told.append(str(m))
+        app.do_check_sent()                   # asks whether to abandon: answered yes
+        settle()
+        settle()
+        fake_qualtrics.MODE = "good"
+        mb.showinfo = lambda t, m=None, **k: None
+        pump()
+        check("the program offers to abandon it, and does", gone.state == "abandoned",
+              gone.state)
+        check("it is deleted from Qualtrics", sid2 not in fake_qualtrics.STATE["surveys"])
+        check("it says where the record is, then clears the window, on the Start tab",
+              bool(told) and gone.folder in told[-1] and "abandoned" in told[-1]
+              and app.run is None and app.current_tab() == "start"
+              and app.title_lbl.cget("text") == "No vote open" and app.voters_path.get() == "",
+              told[-1][:70] if told else "nothing said")
+        check("it names the log as the record, not a report that only sealing writes",
+              bool(told) and "audit.jsonl" in told[-1] and "audit_report.html" not in told[-1])
+        check("Begin a new vote is the task to do again (coral)", task("new")[1] == "todo"
+              and live("new"))
+        d0 = ballot_app.NewVoteDialog(root, tmp)
+        pump()
+        check("and Begin a new vote… starts empty: nothing carries over from the abandoned vote",
+              d0.title.get() == "Sociology faculty search" and not any(c.get() for c in d0.cands)
+              and d0.eligible.get() == "25", d0.title.get())
+        d0.top.destroy()
+        check("the earlier vote's invitations still all went out: each vote's text is its own",
+              fake_qualtrics.STATE["distributions"] and all(
+                  d_["blocked"] == 0 for d_ in fake_qualtrics.STATE["distributions"].values()))
+
+        print("\nAfter a revote is sealed, the window returns to the first vote")
+        app.operator.set(ADMIN)
+
+        def whole_vote(run):
+            run.check_access()
+            run.build()
+            run.preflight()
+            run.load_voters(os.path.join(tmp, "voters.csv"))
+            run.open_ballot()
+            run.invite(confirmed_by="yes")
+            run.check_sent()
+            run.close_ballot()
+            run.download()
+            run.count()
+            return run
+        fake_qualtrics.EXPORT_CSV = os.path.join(HERE, "practice", "export_3_tie_revote_needed.csv")
+        first = whole_vote(VoteRun.start(records, "Tied vote", NAMES, 25, ADMIN, "CID", "SECRET",
+                                         "pdx1", url, folder=os.path.join(tmp, "tied vote")))
+        fake_qualtrics.EXPORT_CSV = os.path.join(HERE, "practice",
+                                                 "export_4_revote_two_candidates.csv")
+        child = whole_vote(first.start_revote())
+        fake_qualtrics.EXPORT_CSV = os.path.join(HERE, "practice", "export_1_clear_winner.csv")
+        app.run = child
+        app.refresh()
+        app.operator.set("")                  # even with the name box emptied meanwhile
+        app.do_archive()
+        settle()
+        app.operator.set(ADMIN)
+        check("sealing the revote seals it", child.s.meta["state"] == "archived")
+        check("then the window holds the first vote, on the Record tab, to be sealed too",
+              app.run.folder == first.folder and app.current_tab() == "rec"
+              and app.run.state == "counted"
+              and "seal it too" in app.log.get("1.0", "end"), app.run.folder)
+        check("showing the first vote's own result and subject, not the revote's record",
+              "REVOTE REQUIRED" in app.result_txt.get("1.0", "end")
+              and not app.rec_txt.get("1.0", "end").strip()
+              and app.subject.get() == "Faculty vote: Tied vote", app.subject.get())
+        check("and saying where it stands in plain words",
+              "Where this vote stands: counted." in app.next_lbl.cget("text"),
+              app.next_lbl.cget("text")[:60])
+        told = []
+        mb.showinfo = lambda t, m=None, **k: told.append(str(m))
+        app.do_archive()
+        settle()
+        mb.showinfo = lambda t, m=None, **k: None
+        with open(os.path.join(first.folder, "session.json"), encoding="utf-8") as fh:
+            first_state = json.load(fh)["state"]
+        check("sealing the first vote then verifies both, and says where its folder is",
+              first_state == "archived" and bool(told) and "record verified" in told[-1]
+              and first.folder in told[-1], first_state)
+        check("and only then is the window cleared", app.run is None
+              and not app.rec_txt.get("1.0", "end").strip())
+        check("the message names the readable report sealing wrote",
+              bool(told) and "audit_report.html" in told[-1])
+
+        print("\nStarting a revote clears the first vote's read-outs, but not its voters")
+        app.operator.set(ADMIN)
+        fake_qualtrics.EXPORT_CSV = os.path.join(HERE, "practice", "export_3_tie_revote_needed.csv")
+        tied = whole_vote(VoteRun.start(records, "Tied again", NAMES, 25, ADMIN, "CID", "SECRET",
+                                        "pdx1", url, folder=os.path.join(tmp, "tied again")))
+        fake_qualtrics.EXPORT_CSV = os.path.join(HERE, "practice", "export_1_clear_winner.csv")
+        app.run = tied
+        app.voters_path.set(os.path.join(tmp, "voters.csv"))
+        app.refresh()
+        app.checks.insert("end", "the first ballot's checks")
+        app.count_lbl.config(text="25 of 25 have voted")
+        app.do_revote()
+        settle()
+        check("the revote is open, with none of the first vote's checks or counts",
+              app.run.s.meta.get("parent") and not app.checks.get("1.0", "end").strip()
+              and app.count_lbl.cget("text") == "", app.run.folder)
+        check("its invitation names the revote, and the same voter list is ready",
+              app.subject.get().startswith("Faculty vote: Tied again — revote")
+              and app.voters_path.get() == os.path.join(tmp, "voters.csv"), app.subject.get())
+        app.do_abandon(reason="test over", asked=True)
+        settle()
 
         print("\nThe 'begin a new vote' dialog")
         d = ballot_app.NewVoteDialog(root, tmp)
@@ -469,14 +674,18 @@ def main():
         d.eligible.set("nonsense")
         d.ok()
         check("it will not accept a nonsense electorate", d.result is None)
-        d.eligible.set("30")
+        d.eligible.set("0")
         d.ok()
-        check("with everything filled in, it begins", d.result is not None)
+        check("nor an electorate of nobody", d.result is None)
+        d.eligible.set("1")
+        d.ok()
+        check("one eligible voter is accepted, and it begins", d.result is not None
+              and d.result[2] == 1, str(d.result))
         if d.result:
             check("it hands back the folder the operator chose",
                   d.result[3].endswith("another vote"), d.result[3])
         d2 = ballot_app.NewVoteDialog(root, tmp)
-        d2.folder.set(app.run.folder)             # the vote already finished above
+        d2.folder.set(gone.folder)                # the vote abandoned above
         d2.cands[0].set("A")
         d2.cands[1].set("B")
         d2.ok()
@@ -527,6 +736,80 @@ def main():
               opened == [qg] and all(t.name in page for t in guide_mod.GUIDES), qg)
         check("the Quick Guide is short enough for one page",
               guide_mod.quick_guide_words() <= 540, f"{guide_mod.quick_guide_words()} words")
+
+        print("\nKeeping the Qualtrics keys on this computer")
+        os.environ["QUALTRICS_BASE_URL"] = url
+        app.client_id.set("CID")
+        app.secret.set("SECRET")
+        pump()
+        check("typed keys can be kept once the connection check passes",
+              "once the connection check passes" in app.key_note.cget("text"),
+              app.key_note.cget("text"))
+        app.do_check()
+        settle()
+        check("after the check passes, they are kept (the operator agreeing)",
+              keystore.load() == ("CID", "SECRET") and app.kept == ("CID", "SECRET"))
+        check("the Start tab says where, and Forget them… is live",
+              keystore.where() in app.key_note.cget("text")
+              and not app.forget_btn.instate(["disabled"]), app.key_note.cget("text"))
+        app.client_id.set("")
+        app.secret.set("")
+        app.kept = None
+        app.load_kept_keys()
+        check("the next time the program starts, they are filled in",
+              app.typed_keys() == ("CID", "SECRET"))
+        asked = []
+        mb.askyesno = lambda *a, **k: (asked.append(a), True)[1]
+        app.do_check()
+        settle()
+        check("checking the connection with the kept keys does not offer to keep them again",
+              not asked and keystore.load() == ("CID", "SECRET"))
+        mb.askyesno = lambda *a, **k: True
+        app.secret.set("SECRET2")
+        pump()
+        check("other keys typed over them are not yet kept",
+              "once the connection check passes" in app.key_note.cget("text"))
+        app.do_check()
+        settle()
+        check("once checked, they replace the kept ones",
+              keystore.load() == ("CID", "SECRET2")
+              and "in place of the ones kept before" in app.log.get("1.0", "end"))
+        mb.askyesno = lambda *a, **k: False
+        app.secret.set("SECRET3")
+        app.do_check()
+        settle()
+        mb.askyesno = lambda *a, **k: True
+        check("keys the operator chooses not to keep are not kept",
+              keystore.load() == ("CID", "SECRET2")
+              and "held in this window only" in app.log.get("1.0", "end"))
+        told, asked = [], []
+        mb.showinfo = lambda t, m=None, **k: told.append(str(m))
+        mb.askyesno = lambda *a, **k: (asked.append(a), True)[1]
+        real = keystore._memory
+
+        class Refusing(keystore._Memory):
+            def set_password(self, service, account, value):
+                raise RuntimeError("refused")
+        keystore._memory = Refusing()
+        app.secret.set("SECRET4")
+        app.do_check()
+        settle()
+        check("if the keys cannot be kept, a message says so",
+              any("could not be kept" in m for m in told), " | ".join(told)[:80])
+        app.do_check()
+        settle()
+        check("and the same keys are not offered again until the window closes",
+              len(asked) == 1, f"asked {len(asked)} times")
+        keystore._memory = real
+        mb.showinfo = lambda t, m=None, **k: None
+        mb.askyesno = lambda *a, **k: True
+        app.secret.set("SECRET2")
+        app.do_forget_keys()
+        pump()
+        check("Forget them… removes them, empties the boxes, and greys itself",
+              keystore.load() is None and app.typed_keys() == ("", "")
+              and app.forget_btn.instate(["disabled"]) and not app.connected)
+        os.environ.pop("QUALTRICS_BASE_URL", None)
 
         print("\nThe About box")
         shown = []

@@ -43,7 +43,8 @@ Name: "{userdesktop}\Faculty Vote"; Filename: "{app}\FacultyVote.exe"; Tasks: de
 [Run]
 Filename: "{app}\FacultyVote.exe"; Description: "Start Faculty Vote"; Flags: nowait postinstall skipifsilent
 
-; The program's remembered settings (%APPDATA%\BallotApp), so that an uninstall leaves nothing
-; behind. Vote folders are NOT touched: they live wherever the operator chose and are records.
+; The program's remembered settings (%APPDATA%\BallotApp), so that an uninstall leaves no
+; settings behind. Kept Qualtrics keys stay in Credential Manager until Forget them… removes
+; them. Vote folders are NOT touched: they live wherever the operator chose and are records.
 [UninstallDelete]
 Type: filesandordirs; Name: "{userappdata}\BallotApp"

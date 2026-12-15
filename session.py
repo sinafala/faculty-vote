@@ -7,7 +7,7 @@ A session is the unit of record. Everything about one ballot lives in one direct
     sessions/2027-02-11_soc-search/
         session.json        what this vote is, and which step it has reached
         audit.jsonl         the hash-chained log of everything that happened
-        responses.csv       exactly as downloaded from Qualtrics, never edited
+        responses.csv       the ballots as downloaded, without their times; read-only
         result.txt
         result.html         the written result
         audit_report.html   the log, rendered for a human
@@ -57,10 +57,19 @@ STEPS = {
                     "start a revote between the tied candidates"),
     "archive":     (("counted",),                      "archived",
                     "seal the record"),
+    # The way out of a vote that cannot go on (its invitations did not all go out, its
+    # ballot failed its check): delete it from Qualtrics, record why, and begin again. Not
+    # once the ballot is closed: from there the ballots are downloaded, counted and sealed.
+    "abandon":     (("created", "built", "preflighted", "voters_loaded", "open", "invited"),
+                    "abandoned",
+                    "abandon this vote: delete it from Qualtrics and keep its record"),
 }
 
 ORDER = ["create", "build", "preflight", "load_voters", "open", "invite", "confirm_sent",
          "close", "download", "count", "archive"]
+
+#: Where a vote ends: sealed, or abandoned. Nothing more can be done to it.
+FINAL = ("archived", "abandoned")
 
 
 class StepError(Exception):
@@ -108,13 +117,16 @@ class Session:
         candidates = [c.strip() for c in candidates if c and c.strip()]
         if len(candidates) < 2:
             raise StepError("A ballot needs at least two candidates.")
+        if any(c.lower() == "no one" for c in candidates):
+            raise StepError("A candidate cannot be called 'No one': it is the ranking's "
+                            "choice for an empty place.")
         operator_name = clean_operator(operator_name)
         try:
             eligible = int(eligible)
         except (TypeError, ValueError):
             raise StepError("The number of eligible faculty must be a whole number.")
-        if eligible < 2:
-            raise StepError("The number of eligible faculty must be at least 2.")
+        if eligible < 1:              # one is unusual, but a valid vote (Sam, 14 Dec 2026)
+            raise StepError("The number of eligible faculty must be at least 1.")
 
         if folder:
             folder = os.path.abspath(os.path.expanduser(folder))
@@ -247,6 +259,36 @@ class Session:
         """(allowed, reason). reason explains the refusal in plain words."""
         if step not in STEPS:
             return False, f"'{step}' is not a step of this procedure."
+        if self.state == "abandoned":
+            return False, ("This vote was abandoned, so nothing more can be done to it. Begin a "
+                           "new vote, in a new folder.")
+        # Steps that are done once. Taking one again would not correct anything: it would
+        # put a second mailing or a second download into the record (Sam, 14 December 2026:
+        # "cannot go back and rerun things that cannot be rerun").
+        once = {
+            "invite": (self.state == "invited",
+                       ("The invitations have already been sent. Sending them again would "
+                        "give every voter a second link, so it is not allowed. If they did "
+                        "not all go out, abandon this vote and begin again.")),
+            "confirm_sent": (bool(self.meta.get("invitations_sent")),
+                             "Every invitation is already confirmed sent."),
+            "preflight": (bool(self.meta.get("preflight_passed"))
+                          and self.state in ("preflighted", "voters_loaded"),
+                          "The ballot has already passed its check."),
+            "download": (self.state == "downloaded",
+                         "The ballots are already downloaded, and kept read-only as evidence."),
+            "count": (self.state == "counted",
+                      ("The ballots are already counted and the result written. Sealing "
+                       "counts them again from scratch, as a check.")),
+        }
+        if step in once and once[step][0]:
+            return False, once[step][1]
+        if step == "revote" and self.meta.get("parent"):
+            return False, ("This is the revote. The procedure allows one revote: anything "
+                           "still tied after it goes to the chair, so seal this record.")
+        if step == "revote" and self.live_revotes():
+            return False, ("A revote is already under way. To run another, abandon that one "
+                           "first.")
         allowed_from, _, _ = STEPS[step]
         if self.state not in allowed_from:
             need = [a for a in allowed_from if a]
@@ -262,15 +304,21 @@ class Session:
                                "sent to any voter before that check passes.")
             return False, (f"'{step}' can only be taken from: {', '.join(need)}. "
                            f"This session is at: {done}.")
+        if step == "close" and self.state == "open" \
+                and not self.meta.get("placeholder_voters"):
+            return False, ("Nobody has been invited yet. Send the invitations, and check they "
+                           "were sent (both on the Run tab), before closing the ballot. A vote "
+                           "that cannot go on is abandoned instead (Start tab).")
         if step == "close" and self.state == "invited" \
                 and not self.meta.get("invitations_sent"):
             return False, ("The ballot cannot be closed yet. First check that every invitation "
                            "was sent (Check they were sent, on the Run tab): the vote goes on "
                            "only once Qualtrics reports every voter's invitation sent, and "
-                           "none failed or bounced.")
+                           "none failed, bounced, was blocked or skipped.")
         if step in ("load_voters", "open") and not self.meta.get("preflight_passed"):
-            return False, ("The preflight check has not passed. Run it and fix anything it "
-                           "reports first.")
+            return False, ("The ballot's check (Check the ballot, on the Build tab) has not "
+                           "passed. Check it again in a minute; if it still fails, abandon "
+                           "the vote and begin it again.")
         if step == "revote":
             res = self.meta.get("result") or {}
             if not res.get("tied"):
@@ -325,7 +373,7 @@ class Session:
         dest = self.path("responses.csv")
         if os.path.exists(dest):
             raise StepError("This session already holds a responses.csv. A vote's ballots are "
-                            "downloaded once; counting again uses the stored file.")
+                            "downloaded once, and kept as stored.")
         shutil.copyfile(src_path, dest)
         entry = self.log.file(dest, note="responses as downloaded from Qualtrics, without "
                                          "their times")
@@ -359,6 +407,21 @@ class Session:
         return summary
 
     # ------------------------------------------------------------------ revote
+    def live_revotes(self):
+        """This vote's revotes that were not abandoned (an abandoned one leaves the tie still
+        to be decided, by another revote)."""
+        out = []
+        for child in self.meta.get("revotes", []):
+            path = os.path.join(self.folder, child, "session.json")
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    state = json.load(fh).get("state")
+            except (OSError, ValueError):
+                state = None
+            if state != "abandoned":
+                out.append(child)
+        return out
+
     def start_revote(self, root=None):
         """Create a nested session for the tied candidates."""
         self.require("revote")

@@ -304,17 +304,67 @@ def write_voter_list(path, people):
     return path
 
 
+def invitation_html(title, survey_id, when=None):
+    """The invitation's text, made different for every mailing.
+
+    Qualtrics blocks an email identical to one it sent the same address in the last 12
+    hours, even from another mailing ("Any identical emails sent to the same destination
+    within 12 hours – even through different distributions – will be marked as duplicates
+    and blocked": Qualtrics' Email Distribution Management page). With one fixed text, a
+    second vote to the same faculty the same day, or a revote, was blocked whole (Sam's test,
+    14 December 2026: "0 of 3 invitations sent; 3 blocked"). So the text names the vote and
+    carries the ballot's reference and the time it was sent. Every voter gets the same text:
+    nothing in it tells one voter from another."""
+    import html
+    when = when or datetime.datetime.now().astimezone()
+    stamp = when.strftime("%d %B %Y, %H:%M").lstrip("0")
+    return (f"<p>The ballot for <b>{html.escape(title)}</b> is open. Please vote now, "
+            f"before the meeting ends.</p>"
+            f"<p>${{l://SurveyLink?d=Open the ballot}}</p>"
+            f"<p>The link is yours alone and works once. Your vote is anonymous.</p>"
+            f'<p style="color:#666666;font-size:smaller">Ballot {html.escape(survey_id)}, '
+            f"sent {stamp}.</p>")
+
+
+#: What each kind of unsent invitation means, for the operator.
+UNSENT_WHY = {
+    "failed": "Qualtrics could not send them",
+    "bounced": "the address did not accept them",
+    "blocked": "Qualtrics blocks an email identical to one it sent the same address in the "
+               "last 12 hours",
+    "skipped": "the university's limit on how often Qualtrics may email a person stopped them",
+}
+
+
+def contact_lists_of(s):
+    """Every contact list a vote has made in Qualtrics, oldest first: those it remembers,
+    and those its record names (a vote from before 3.1.0 remembered only the last)."""
+    out = list(s.meta.get("contact_lists") or [])
+    for e in s.log.entries():
+        lid = (e.get("data") or {}).get("contact_list")
+        if e.get("kind") == "action" and lid and e["summary"].startswith("loaded "):
+            out.append(lid)
+    if s.meta.get("mailing_list_id"):
+        out.append(s.meta["mailing_list_id"])
+    return list(dict.fromkeys(out))
+
+
+def sent_failed(t):
+    """Whether a mailing's totals show invitations that will never arrive (failed, bounced,
+    blocked or skipped), as against ones not sent yet."""
+    return any(t.get(k) for k in UNSENT_WHY)
+
+
 def sent_verdict(t, invited):
     """(passed, what to say) for a mailing's totals against the number of voters invited."""
-    bad = {k: t.get(k, 0) for k in ("failed", "bounced", "blocked", "skipped") if t.get(k)}
+    bad = {k: t.get(k, 0) for k in UNSENT_WHY if t.get(k)}
     sent = t.get("sent", 0)
     if bad:
-        what = ", ".join(f"{v} {k}" for k, v in bad.items())
+        what = "; ".join(f"{v} {k} ({UNSENT_WHY[k]})" for k, v in bad.items())
         return False, (f"{sent} of {invited} invitations sent; {what}. Not every voter has "
-                       "their ballot, so this vote cannot go on. Check the addresses on the "
-                       "voter list (Qualtrics appears to send only to OSU addresses), then "
-                       "begin the vote again in a new folder, and tell whoever looks after "
-                       "the program, who can remove this ballot from Qualtrics.")
+                       "their ballot, and sending again is not allowed (it would give the "
+                       "others a second link), so this vote cannot go on. Abandon it, which "
+                       "deletes it from Qualtrics, then begin the vote again.")
     if sent < invited:
         return False, (f"{sent} of {invited} invitations sent so far, none failed. Qualtrics "
                        "may still be sending: check again in a minute. The ballot can be "
@@ -364,13 +414,19 @@ class VoteRun:
     def next_step(self):
         """The step the operator should take next, and what it will do.
 
-        Some steps may be repeated (check the ballot again, count again), so the next step is
-        the first allowed one not yet taken; a tied result calls for its revote before the
+        Some steps may be repeated (load the voters again, before the ballot opens), so the
+        next step is the first allowed one not yet taken; a tied result calls for its revote before the
         record is sealed. Only when every allowed step has been taken is a repeat offered.
         """
+        if self.s.state == "abandoned":
+            return None, ("This vote was abandoned. Begin a new vote, in a new folder, on the "
+                          "Start tab.")
+        if self.s.meta.get("invitations_failed") and self.s.can("abandon")[0]:
+            return "abandon", ("abandon this vote, because not every invitation was sent, "
+                               "then begin it again")
         done = {h["step"] for h in self.s.meta.get("history", [])}
         tied = (self.s.meta.get("result") or {}).get("tied")
-        if tied and not self.s.meta.get("revotes") and self.s.can("revote")[0]:
+        if tied and self.s.can("revote")[0]:       # none started, or the last abandoned
             return "revote", session_mod.STEPS["revote"][2]
         for step in session_mod.ORDER:
             if step not in done and self.s.can(step)[0]:
@@ -407,7 +463,9 @@ class VoteRun:
 
     def save_typed_voters(self, people):
         """Keep a voter list the operator typed in as a file in the vote's folder, so it is
-        loaded, checked and sealed exactly as a list that came as a file. Returns its path."""
+        loaded, checked and sealed exactly as a list that came as a file. Returns its path.
+        Only while the voter list may be loaded: never into a vote that is open or over."""
+        self.s.require("load_voters")
         path = write_voter_list(self.s.path(TYPED_LIST), people)
         self.s.log.note(f"the operator typed in a voter list of {len(people)}",
                         file=TYPED_LIST, voters=len(people))
@@ -415,7 +473,9 @@ class VoteRun:
 
     def save_corrected_voters(self, people, supplied):
         """Keep a voter list the operator corrected as a file in the vote's folder, with a
-        copy of the list as it was supplied, so the record shows both. Returns its path."""
+        copy of the list as it was supplied, so the record shows both. Returns its path.
+        Only while the voter list may be loaded: never into a vote that is open or over."""
+        self.s.require("load_voters")
         kept = None
         if supplied and os.path.exists(supplied) \
                 and os.path.dirname(os.path.abspath(supplied)) != os.path.abspath(self.folder):
@@ -452,6 +512,7 @@ class VoteRun:
         else:
             self.s.log.note("the check that every address is an OSU name.# address was "
                             "skipped (placeholder addresses, for a dry run)")
+            self.s.meta["placeholder_voters"] = True   # a dry run: nobody is invited
         # The vote's folder holds what went in as well as what came out, so the list is
         # copied in beside the ballots rather than merely pointed at. A year later the
         # original may be anywhere, or gone.
@@ -468,13 +529,50 @@ class VoteRun:
         dirid, dirname = self.q.default_directory()
         lid = self.q.create_contact_list(
             dirid, f"{self.s.meta['session_id']} — eligible voters")
+        made = self.s.meta.setdefault("contact_lists", [])
+        made.append(lid)
+        self.s.save()
         added, bad = self.q.add_contacts(dirid, lid, people)
         self.s.log.action(f"loaded {added} voters into the contact list",
                           directory=dirname, contact_list=lid, loaded=added,
                           rejected=len(bad))
         self.s.complete("load_voters", directory_id=dirid, mailing_list_id=lid,
                         voters_loaded=added)
+        # A list loaded again, to correct it, replaces the one before: that one is deleted
+        # from Qualtrics now, not left behind (Sam's test, 14 December 2026, left one). One
+        # that cannot be deleted now is deleted when the vote is sealed or abandoned.
+        for old in contact_lists_of(self.s):
+            if old != lid:
+                self._delete_list(self.s, old, "the earlier voter list (the contact list), "
+                                               "replaced by this one,", strict=False)
         return added, problems
+
+    def _delete_list(self, s, lid, what, strict=True):
+        """Delete one of a vote's contact lists from Qualtrics and record it (something
+        already gone counts as deleted). strict: raise if Qualtrics refuses; otherwise record
+        the problem and carry on. Returns how it went, or None if it was already done."""
+        gone = s.meta.setdefault("contact_lists_deleted", [])
+        if lid in gone:
+            return None
+        try:
+            self.q.delete_contact_list(s.meta.get("directory_id")
+                                       or self.q.default_directory()[0], lid)
+            how = "deleted"
+        except QualtricsError as e:
+            if e.status != 404:
+                s.log.problem(f"could not delete {what} from Qualtrics", error=str(e),
+                              contact_list=lid)
+                s.save()
+                if strict:
+                    raise
+                return "not deleted"
+            how = "already gone"
+        gone.append(lid)
+        if lid == s.meta.get("mailing_list_id"):
+            s.meta["mailing_list_id_deleted"] = audit._utc()
+        s.log.action(f"{what} {how} from Qualtrics", contact_list=lid)
+        s.save()
+        return how
 
     def open_ballot(self):
         self.s.require("open")
@@ -489,13 +587,16 @@ class VoteRun:
         if confirmed_by is not None:
             self.s.log.confirm(f"Send the ballot to {n} voters now?", confirmed_by)
         subject = subject or f"Faculty vote: {self.s.meta['title']}"
+        # Made different for every mailing, or Qualtrics blocks a second vote to the same
+        # faculty within 12 hours as a duplicate (invitation_html says more).
+        body_html = body_html or invitation_html(self.s.meta["title"],
+                                                 self.s.meta["survey_id"])
         did = self.q.send_invitations(self.s.meta["survey_id"],
                                       self.s.meta["mailing_list_id"], subject,
                                       body_html=body_html, from_name=from_name,
                                       from_email=from_email)
-        # A new mailing has to be checked afresh before the ballot may be closed.
         self.s.complete("invite", distribution_id=did, invited=n, subject=subject,
-                        invitations_sent=False)
+                        invitations_sent=False, invitation_text=body_html)
         return did
 
     def check_sent(self):
@@ -512,8 +613,52 @@ class VoteRun:
             self.s.complete("confirm_sent", invitations_sent=True, sent_totals=t)
         else:
             self.s.meta["invitations_sent"] = False
+            # Some will never arrive: the way on is to abandon the vote and begin again.
+            self.s.meta["invitations_failed"] = sent_failed(t)
             self.s.save()
         return passed, text, t
+
+    def abandon(self, reason, confirmed_by=None):
+        """Abandon a vote that cannot go on: delete its ballot (the survey) and every contact
+        list it made from Qualtrics, and record why. Its folder stays, as the record of what
+        happened; the vote is begun again in a new folder. Not once the ballot is closed:
+        from there its ballots are downloaded, counted and sealed.
+
+        If Qualtrics refuses a deletion, the vote is not abandoned and nothing is lost: try
+        again. Returns what was deleted, as lines to show."""
+        self.s.require("abandon")
+        reason = (reason or "").strip()
+        if not reason:
+            raise StepError("Say why the vote is being abandoned: it goes in the record.")
+        if confirmed_by is not None:
+            self.s.log.confirm("Abandon this vote, deleting it from Qualtrics?", confirmed_by)
+        m, done = self.s.meta, []
+        if m.get("survey_id") and not m.get("survey_id_deleted"):
+            try:
+                self.q.delete_survey(m["survey_id"])
+                how = "deleted"
+            except QualtricsError as e:
+                if e.status != 404:
+                    self.s.log.problem("could not delete the ballot (the survey) from "
+                                       "Qualtrics, so the vote is not abandoned", error=str(e),
+                                       survey_id=m["survey_id"])
+                    self.s.save()
+                    raise QualtricsError(f"Could not delete the ballot from Qualtrics, so the "
+                                         f"vote is not abandoned. Try again; nothing is "
+                                         f"lost.\n\n{e}") from e
+                how = "already gone"
+            m["survey_id_deleted"] = audit._utc()
+            self.s.log.action(f"the ballot (the survey) {how} from Qualtrics",
+                              survey_id=m["survey_id"])
+            self.s.save()
+            done.append(f"the ballot (the survey): {how}")
+        for lid in contact_lists_of(self.s):
+            how = self._delete_list(self.s, lid, "a voter list (contact list) of this vote")
+            if how:
+                done.append(f"the voter list {lid}: {how}")
+        self.s.log.note(f"the vote is abandoned: {reason}", reason=reason)
+        self.s.complete("abandon", abandoned_at=audit._utc(), abandon_reason=reason)
+        return done
 
     def progress(self):
         """How the vote is going. Logged, so the record shows what was seen and when."""
@@ -594,20 +739,23 @@ class VoteRun:
         path = self.s.path("responses.csv")
         names, rows = tally.read_qualtrics(open(path, encoding="utf-8-sig"), quiet=True)
         a = tally.analyze(names, rows)
+        revote = bool(self.s.meta.get("parent"))  # a revote's tie goes to the chair
         txt, html = report.build_report(path, eligible=self.s.meta["eligible"],
                                         title=self.s.meta["title"],
                                         survey_id=self.s.meta.get("survey_id"),
-                                        checks=self.export_checks())
+                                        checks=self.export_checks(), revote=revote)
         for name, data in (("result.txt", txt), ("result.html", html)):
             with open(self.s.path(name), "w", encoding="utf-8") as fh:
                 fh.write(data)
-        self.s.record_result(a, report.status_line(a),
+        self.s.record_result(a, report.status_line(a, revote),
                              [self.s.path("result.txt"), self.s.path("result.html")])
-        return a, report.status_line(a)
+        return a, report.status_line(a, revote)
 
     def needs_revote(self):
+        """Whether the count calls for a revote: a tie, in a vote that is not itself the
+        revote (the procedure allows one; after it, the chair decides)."""
         res = self.s.meta.get("result") or {}
-        return bool(res.get("tied"))
+        return bool(res.get("tied")) and not self.s.meta.get("parent")
 
     def start_revote(self):
         """Begin a revote between the tied candidates. Returns a VoteRun for it."""
@@ -661,12 +809,42 @@ class VoteRun:
                              f"folder", **{key: m[key]})
                 s.save()
                 done.append(f"{what} of '{m['title']}': {how}")
+            for lid in contact_lists_of(s):       # any list loaded before the last one
+                if lid != m.get("mailing_list_id"):
+                    how = self._delete_list(s, lid, "an earlier voter list (contact list)")
+                    if how:
+                        done.append(f"an earlier voter list of '{m['title']}': {how}")
         return done
 
+    def verify_before_deleting(self):
+        """Check the record in this folder, and every revote's, as verify_audit does. Returns
+        (failures, sessions checked), each failure as (folder name, check, detail). The record
+        is not sealed yet, so the manifest check is only a note here."""
+        collected = verify_audit.verify_session(self.s.folder)
+        return ([(os.path.basename(f), c, d) for f, rep in collected
+                 for lvl, c, d in rep.rows if lvl == verify_audit.FAIL], len(collected))
+
     def archive(self):
-        """Delete the vote from Qualtrics, then seal the record, write the readable report,
-        and verify the whole thing. Nothing is sealed unless the deletion succeeded."""
+        """Verify the record in this folder; only if it verifies, delete the vote from
+        Qualtrics; then seal the record, write the readable report, and verify it again.
+
+        Qualtrics holds the only other copy of the ballots, so it is deleted only once the
+        copy here is proven whole: the log unbroken, the ballots byte for byte as stored,
+        and the count reproduced from them. If any check fails, nothing is deleted and nothing
+        sealed. Nothing is sealed unless the deletion succeeded."""
         self.s.require("archive")
+        failures, checked = self.verify_before_deleting()
+        if failures:
+            self.s.log.problem("the record in this folder did not verify, so nothing was "
+                               "deleted from Qualtrics and nothing was sealed",
+                               failures=[f"{n}: {c}: {d}" for n, c, d in failures])
+            raise StepError(
+                "The record in this folder did not verify, so nothing has been deleted from "
+                "Qualtrics and nothing has been sealed. The ballots are still in Qualtrics.\n\n"
+                + "".join(f"  {n}: {c}: {d}\n" for n, c, d in failures)
+                + "\nChange nothing in the folder, and tell whoever looks after the program.")
+        self.s.log.note("the record in this folder verified, so the vote may be deleted from "
+                        "Qualtrics", sessions=checked)
         deleted = self.remove_from_qualtrics()
         manifest = self.s.archive()
         out, ok = audit_report.render(self.s.folder)
