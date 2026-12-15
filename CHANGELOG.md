@@ -1,6 +1,231 @@
 # Changes
 
-## 3.1.0, not yet released
+## 3.2.0, not yet released
+
+The department's Faculty Candidate Voting Procedure (14 December 2026) and the findings of
+three independent audits of 3.1.0, made the same day. What is proven only against the
+stand-in, and still needs a live run, is listed at the end.
+
+**The procedure's rulings**
+
+- **The first question's wording** (ruling 6): "Does [candidate] meet the basic requirements
+  of the search?", Yes / No / Abstain. Ballots built before, with "Do you support extending
+  an offer to …?", are still read and verified.
+- **Candidates are listed in a random order** (ruling 5), set afresh for each vote and each
+  revote, and written in the record.
+- **A vote on one candidate is held** (ruling 7): the one Yes/No/Abstain question, and no
+  ranking. The result is whether the candidate qualifies.
+- **A revote ranks only** (ruling 2). It has no Yes/No questions and does not apply the
+  qualifying test again: who qualifies was settled by the first vote. A revote can no longer
+  end with "no candidate qualifies".
+- **Every tie is broken, wherever it sits** (ruling 3). Each group of candidates level on all
+  three tests has its own revote, taken one at a time; the result names every group.
+- **The chair's decision is part of the record** (ruling 4). Where a revote leaves
+  candidates level again, **Record the chair's decision…** takes the order, the chair's name
+  and the reasons in writing. The first vote cannot be sealed until every tie is settled, by
+  a revote or by the chair.
+- **A final ranking** (ruling 4). Where a revote or the chair settled a position, sealing the
+  first vote writes `final_result.txt` and `final_result.html`: every qualifying candidate
+  in order, each position with what decided it (one of the three tests, a revote, or the
+  chair). The result of a vote with no tie already says what decided each position.
+- **Below quorum the ballot decides nothing.** The result begins NO DECISION: quorum not
+  met, in the window, `result.txt`, `result.html`, `session.json` and the audit report; the
+  counts are given for the record only, and no revote is offered on them. The quorum applies
+  to a revote as to a first vote: a revote below quorum is sealed as it stands and held
+  again.
+- **Voters are told a ballot is cast only on submitting**: the invitation says that a ballot
+  left before its last page records nothing.
+
+**Faults found by the audits**
+
+- **The invitations cannot go out twice.** The program records that it is about to send them
+  before it asks Qualtrics. If the answer is lost, sending again first asks Qualtrics which
+  mailings it holds for the ballot, and takes that one up; it sends afresh only when
+  Qualtrics holds none and enough time has passed for one to have shown.
+- **The ballots stored are compared with what Qualtrics holds**, twice. At the download, the
+  file must hold at least as many ballots as Qualtrics reports received (it is asked for
+  again if not, and nothing is stored until it does). Before the vote is deleted from
+  Qualtrics, the count is asked once more, and nothing is deleted if Qualtrics holds more
+  than were stored. A ballot that reached Qualtrics after closing is reported as a problem.
+- **A first vote cannot be sealed while its revote is unfinished,** and reopening the first
+  vote's folder goes to the revote under way.
+- **An export the count cannot read no longer hangs the window.** The count raises an error
+  that is shown, instead of stopping the program's thread; nothing is deleted, and the vote
+  can still be sealed or looked at.
+- **A step interrupted between its two records is picked up again:** a download stored but
+  not yet logged, or a state saved but not yet logged, is completed when the vote is next
+  opened, instead of refusing every later step.
+- **The window refuses to close during a step,** so a step cannot be cut off half-way by
+  the close button.
+- **The verifier catches more.** Check 3 compares the candidates, the number eligible, the
+  quorum, what the ballot asked, the result and the chair's decision with the log, not only
+  the state; check 6 uses the log's own copy of the list of files, and a sealed record with
+  no list fails; a new row checks that the final ranking follows from the counts. Files the
+  system leaves (`.DS_Store`, `Thumbs.db`) and a report made before sealing are no longer
+  listed, so they cannot fail a record later.
+- A candidate's name may not hold `|`, a candidate cannot be listed twice, and a vote whose
+  `session.json` cannot be read is left out of the list of votes instead of stopping it.
+- The result no longer says a sole qualifier "beats every other qualifying candidate".
+- **An answer that is not Yes, No or Abstain stops the count.** It used to be counted as an
+  abstention without a word, which could change who qualifies. A blank is still an
+  abstention.
+- **The audit log is safe against two writers.** Each entry is chained, under a lock, to
+  the last entry in the file at that moment, so two copies of a vote open in the program,
+  or two threads, cannot break the chain between them (and, as below, two programs).
+
+**Faults found by three reviews of this version** (15 December: one of the rule as
+programmed, two of what the windows do when something goes wrong)
+
+- **A response that was never submitted is not counted.** Qualtrics can keep one as a
+  partial response. The count leaves it out and says so: a ballot that was never submitted
+  does not exist. It still counts when the stored file is set against the number Qualtrics
+  says it holds.
+- **Candidates level with each other are shown level.** The result gives them the place
+  they share ("1=", "1=") and says there is no order between them until a revote or the
+  chair gives one. The audit report writes "Ana = Ben", where it wrote "Ana > Ben".
+- **A file that cannot be written no longer leaves a vote that cannot be sealed.** A step
+  that cannot be saved has not been taken: the vote stays exactly as it was, and trying
+  again takes the step. Saving `session.json` and opening the log are first tried again for
+  a moment, because a virus scanner or a syncing service can hold a file for an instant. A
+  step saved whose log entry could not be written is entered in the log before the next
+  step.
+- **A window left open cannot undo what another has done.** Every step first reads the vote
+  as it stands in its folder. A copy of the program that has fallen behind acts on the vote
+  as it is, cannot write over what the other saved, and changes nothing when its step is
+  refused. A sealed vote can no longer be abandoned from a window left open.
+- **Two copies of the program cannot break the log's chain.** The log file is held between
+  programs while an entry is added (the lock used to be within one program only).
+- **The program stopping between two writes of one step no longer strands the vote.** A
+  revote's folder made and not yet recorded is taken up when the revote is started again.
+  A revote begun, a decision of the chair, or a sealing that was saved and not logged is
+  entered in the log when the vote is next opened, a sealed vote included. A sealing that
+  stopped before its list of files was written is reported as not finished, and sealing
+  again finishes it.
+- **What is said after a sealing that stopped half-way is true.** If the vote was already
+  deleted from Qualtrics, the message says so, instead of saying the ballots are still
+  there.
+- **An abandonment that deleted the ballot and then stopped can only be finished.** Every
+  other step is refused, with that reason, instead of failing against a ballot that is
+  gone.
+- **The verifier checks more of `session.json` against the log:** the final ranking, and
+  the list of revotes. A revote whose folder has been removed fails the record.
+- What the download found (a ballot after closing, identifiers) is saved before the ballots
+  are stored, so it is not lost if the program stops there.
+- A download that carried voter identifiers no longer also says there were none.
+- When one of several candidates qualifies, the result says so: "Ana Rivera is the only
+  candidate who qualifies".
+- A revote below quorum is said to be held again from the first vote, in every place.
+- A candidate whose name is a word the log blanks as a secret (Token, Secret, Bearer) keeps
+  their counts in the log.
+- `tally.py` run by hand without `--eligible` says QUORUM NOT CHECKED (and no longer stops
+  with an error on a Qualtrics export).
+- **Two copies of the program cannot enter one step in the log twice.** A second copy that
+  looked at the vote in the instant between the first copy's saving a step and logging it
+  entered the step itself, and the first then entered it again: the record no longer
+  verified, and the vote could not be sealed. Each such entry (a step, a revote begun, a
+  decision of the chair) is now written only if the log, while it is held, still lacks it.
+- **Nothing made in Qualtrics is left there unrecorded because a file could not be
+  written.** A ballot or a voter list that Qualtrics made, and the vote's folder or its log
+  could not record, is deleted from Qualtrics again; if Qualtrics will not delete it, the
+  message names it. What the folder did record is never deleted. (The program being
+  stopped outright at that moment can still leave one: `tools/qualtrics_leftovers.py`
+  finds it.)
+- **Sealing never reports a sealed record as not sealed.** If the log's last entry or the
+  readable copy (`audit_report.html`) cannot be written once the record is sealed, the
+  program says the record is sealed and what is still to be written. The entry is written
+  when the vote is next opened. The readable copy is written then in the simple window,
+  and on **Open the audit report** in the full one, which is live for any sealed vote. A
+  sealed revote's missing copy is written when its first vote is sealed.
+- **A vote half abandoned is said to need abandoning again** in the full window's Next
+  line, which said "the record is sealed".
+- **`session.json` held by another program for a moment is read again,** as a write already
+  was. If it stays unreadable the message says that; it no longer says that another copy
+  changed the vote, or that nothing was done when the invitations had gone out.
+
+**Found by this version's live dry runs** (15 December: 20 of 21 steps, then 22 of 22)
+
+- **Whether something is gone from Qualtrics is decided from more than one answer.** Asked
+  to show a survey it has deleted, Qualtrics answers 403 "forbidden", which is also what it
+  tells an account without the right. The dry run's last check expected 404 there, and
+  failed. The second dry run showed the rest: asked to delete a survey or a contact list a
+  second time, Qualtrics answers 404, which the program already took as "already gone", so
+  a second try at sealing or abandoning was sound as it stood. It no longer rests on that
+  alone. A refusal other than 404 counts as "already gone" only when Qualtrics will not
+  show the thing and does not list it among those the account holds, and the record says
+  so. A ballot still in Qualtrics is never taken as gone.
+- **A vote records which Qualtrics account made its ballot.** With another account's keys,
+  a ballot that cannot be seen is not taken as gone, and the message says to use the keys
+  of the account that made the vote.
+- The stand-in answers about things already deleted exactly as Qualtrics did (403 to
+  showing a deleted survey; 404, with Qualtrics' own codes, to the rest), and can play an
+  account without the right to delete.
+- `tools/live_dry_run.py` asks whether the vote is gone the way the program asks. A new
+  step deletes a survey and a contact list a second time, prints what Qualtrics answers,
+  and checks the program sees both as already gone. It has 22 steps.
+
+**The Mac's requests for the login password** (15 December, from Sam's test)
+
+- **The program says why, just before macOS asks.** The Keychain asks for the Mac login
+  password before a program may read, replace or remove keys that another copy of the
+  program kept, and its dialog says only which program wants which item. Each program now
+  finds out, without that dialog appearing, whether it is about to appear, and if so says
+  first what is happening, that macOS may ask more than once in a row for the one step,
+  and what Always Allow, Allow and Deny each do. It says so at the start, when the window
+  is cleared after a vote and reads the keys again, and before keys are replaced or
+  forgotten. When macOS is not about to ask, nothing is said.
+- Both keys are one Keychain item, read with one call: where macOS asks twice in a row,
+  both requests are its own, for that one reading. They come when the keys were kept by a
+  copy of the program signed differently (every local test build is; so is the other of the
+  two programs).
+- **Forget them…** no longer reads the keys before removing them, which could bring the
+  request up once more than needed.
+- The built program's self-test checks, on a Mac, that the program can tell when macOS is
+  about to ask. It touches nothing kept.
+
+**The result first, and every step on one page** (15 December, from Sam's test votes)
+
+- **Every result says what was decided before anything else.** A ballot's result
+  (`result.txt` and `result.html`) used to give the counts first and the result under them.
+  It now opens with the result: the sentence, and under it the order; or that there is
+  none, and why (no candidate qualifies, or quorum was not met); or that a revote is
+  needed, between whom, and the order so far, with the candidates still level shown level.
+  The counts and the checks follow.
+- **A vote with a revote has one page that holds all of it.** `final_result.html` used to
+  give the final ranking and link to each ballot's result. It now gives the final result
+  first, with what decided each position and who did not qualify, and below it every step
+  in full, in order, as each was recorded: the first vote's result, each revote's, and the
+  chair's decision. `final_result.txt` says the same in the same order.
+- Both windows show and open that page wherever there is one. The simple window's last
+  screen gives the final ranking first, then each ballot's result.
+- The audit record's summary does the same: where a revote or the chair settled a position
+  it gives the final ranking first, and the first ballot's own result (a revote was needed)
+  after it, named as that.
+
+**Building**
+
+- Notarisation survives a call to Apple that fails outright: a question that fails is asked
+  again at the next try, and a submission that fails is made again after a pause (3.1.0's
+  Intel build stopped on one such failure and passed when run again).
+- `tools/live_dry_run.py` follows the new wording, and adds three live proofs: Qualtrics'
+  list of a ballot's mailings, a revote's ballot, and a one-candidate ballot (each built,
+  checked and deleted).
+
+**Proven against live Qualtrics by the dry runs of 15 December:** the ranking as one question
+per place; the new wording, the ranking-only ballot and the one-question ballot, each built
+and checked; the list of a ballot's mailings; ballots recorded through the API, and the
+export read back from them; what Qualtrics answers about a survey and a contact list
+already deleted, and the program's check that a vote is gone.
+
+**Not yet proven against live Qualtrics** (the stand-in only): the ballots as voters see
+them; that Qualtrics' count of ballots received equals the rows of its export, and whether
+its export carries a response that was never submitted (a test vote covers these).
+The lock that holds the log between two programs is tested on macOS and Linux only: on
+Windows it is written from the documentation, and falls back to the lock within one
+program if it cannot be taken.
+
+**Not in the program:** the separate vote on the proposed rank (APT III.A.1).
+
+## 3.1.0, 14 December 2026 (installers built for testing; not released)
 
 - **The simple window** (`simple_app.py`, on the `simple-gui` branch; Sam, 14 December
   2026: "automates absolutely everything except the required inputs from the user ...

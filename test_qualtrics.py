@@ -138,6 +138,59 @@ def main():
         check("a place that must be answered fails the check", not ok5
               and any("left empty" in c for c in f5), "; ".join(f5))
 
+        print("\nA revote's ballot ranks only; a ballot on one candidate has no ranking")
+        two = names[:2]
+        rsid = q.create_ballot("Revote", two, offer=False)
+        rqs = fake_qualtrics.STATE["surveys"][rsid]["questions"]
+        check("a revote's ballot has a page per place and no Yes/No question",
+              len(rqs) == 2 and not any("basic requirements" in v["QuestionText"]
+                                        for v in rqs.values()))
+        okr, cr = q.preflight(rsid, expected_names=two, offer=False)
+        check("it passes its check, which looks for the ranking only", okr
+              and any("ranking only" in c["check"] for c in cr),
+              "; ".join(c["check"] for c in cr if not c["ok"]))
+        okr2, _ = q.preflight(rsid, expected_names=two, offer=True)
+        check("checked as a first vote, the same ballot fails: it asks no Yes/No question",
+              not okr2)
+        fsid = q.create_ballot("Full ballot, wrongly used for a revote", two)
+        okr3, cr3 = q.preflight(fsid, expected_names=two, offer=False)
+        check("a revote ballot that asks the Yes/No questions again fails its check",
+              not okr3 and any("ranking only" in c["check"] and not c["ok"] for c in cr3))
+        okr4, cr4 = q.preflight(rsid, expected_names=[two[0], "Somebody Else"], offer=False)
+        check("so does one whose first place offers other candidates", not okr4
+              and any("1st place offers exactly" in c["check"] and not c["ok"] for c in cr4))
+        osid = q.create_ballot("One candidate", names[:1])
+        oqs = fake_qualtrics.STATE["surveys"][osid]["questions"]
+        check("a ballot on one candidate asks the one question",
+              [v["QuestionText"] for v in oqs.values()]
+              == [f"Does {names[0]} meet the basic requirements of the search?"])
+        oko, co = q.preflight(osid, expected_names=names[:1])
+        check("and passes its check, which wants no ranking", oko
+              and any("nothing to rank" in c["check"] for c in co),
+              "; ".join(c["check"] for c in co if not c["ok"]))
+        fake_qualtrics.STATE["surveys"][osid]["questions"]["QID77"] = q.place_question(
+            1, names[:1])
+        oko2, co2 = q.preflight(osid, expected_names=names[:1])
+        check("with a ranking added, it fails", not oko2
+              and any("nothing to rank" in c["check"] and not c["ok"] for c in co2))
+        try:
+            q.create_ballot("Nobody", [])
+            check("a ballot with no candidate is refused", False, "it was built")
+        except QualtricsError as e:
+            check("a ballot with no candidate is refused", "at least one" in str(e))
+        try:
+            q.create_ballot("Revote of one", names[:1], offer=False)
+            check("so is a revote with one", False, "it was built")
+        except QualtricsError as e:
+            check("so is a revote with one", "at least two" in str(e))
+        check("the offer question is read in the procedure's wording and the older one",
+              tally.offer_name("Does Ana Rivera meet the basic requirements of the search?")
+              == "Ana Rivera"
+              and tally.offer_name("Do you support extending an offer to Ana Rivera?")
+              == "Ana Rivera" and tally.offer_name("Your 1st choice") is None)
+        lst = q.invitations_for(rsid)
+        check("a ballot never sent has no mailings", lst == [], str(lst))
+
         def no_no_one(s_, at):
             v = s_["questions"][at[1]]
             v["Choices"] = {k: c for k, c in v["Choices"].items() if c["Display"] != "No one"}
@@ -239,9 +292,49 @@ def main():
         check("it gives a result", bool(a["order"]), " > ".join(a["order"]))
 
         print("\nTidying up")
+        check("a survey and a contact list in Qualtrics are not gone",
+              not q.survey_gone(sid) and not q.contact_list_gone(dirid, lid))
+        check("the listings give what the account holds",
+              sid in [s["id"] for s in q.listing("/surveys")]
+              and [m["mailingListId"] for m in q.listing(
+                  f"/directories/{dirid}/mailinglists")] == [lid])
         q.delete_contact_list(dirid, lid)
         q.delete_survey(sid)
         check("the survey is deleted", sid not in fake_qualtrics.STATE["surveys"])
+        def answer(method, path):
+            try:
+                q.call(method, path)
+                return "200", ""
+            except QualtricsError as e:
+                return f"{e.status} {e.code}", str(e)
+
+        lists = f"/directories/{dirid}/mailinglists"
+        got = [answer("DELETE", f"/survey-definitions/{sid}")[0],
+               answer("GET", f"/surveys/{sid}")[0],
+               answer("GET", f"{lists}/{lid}")[0], answer("DELETE", f"{lists}/{lid}")[0]]
+        check("about things already deleted the stand-in answers 404, with the codes "
+              "Qualtrics gave", got == ["404 QMST_2.2", "404 GSI_12",
+                                        "404 GET_MAILING_LIST_NOT_FOUND",
+                                        "404 DELETE_MAILING_LIST_NOT_FOUND"], "; ".join(got))
+        code, text = answer("GET", f"/survey-definitions/{sid}")
+        check("but 403 when asked to show the deleted survey, as Qualtrics does",
+              code == "403 QMST_2.1", code)
+        check("and the message says a deleted survey gets that answer too",
+              "also when the survey has been deleted" in text)
+        check("the survey and the contact list are seen to be gone",
+              q.survey_gone(sid) and q.contact_list_gone(dirid, lid))
+        real_listing = q.listing
+        q.listing = lambda path: [{"id": sid}, {"mailingListId": lid}]
+        check("not while Qualtrics still lists them, whatever it answers when asked for one",
+              not q.survey_gone(sid) and not q.contact_list_gone(dirid, lid))
+        q.listing = real_listing
+        fake_qualtrics.MODE = "badtoken"
+        try:
+            q.survey_gone(sid)
+            check("when Qualtrics cannot be asked, that is an error, not an answer", False)
+        except QualtricsError:
+            check("when Qualtrics cannot be asked, that is an error, not an answer", True)
+        fake_qualtrics.MODE = "good"
         httpd.shutdown()
 
         print("\nThe audit log")
@@ -254,6 +347,40 @@ def main():
               all(e["operator_name"] == "Dana Whitfield" for e in entries))
         ok, msgs, _ = audit.verify_chain(log.path)
         check("the log's hash chain is intact", ok, msgs[0] if not ok else "")
+
+        print("\nSomething made in Qualtrics whose log entry cannot be written")
+        q5, log5, httpd5 = client(tmp)
+        q5.check_access()
+        real_api = log5.api
+
+        def log_fails_on(path_end):
+            def api(method, path, status, **k):
+                if method == "POST" and path.endswith(path_end):
+                    raise PermissionError(13, "the log is in use")
+                return real_api(method, path, status, **k)
+            return api
+        log5.api = log_fails_on("/survey-definitions")
+        try:
+            q5.create_ballot("Unlogged ballot", names)
+            raised = False
+        except OSError:
+            raised = True
+        check("a survey whose making could not be logged is deleted again",
+              raised and not fake_qualtrics.STATE["surveys"])
+        dirid5, _ = q5.default_directory()
+        log5.api = log_fails_on("/mailinglists")
+        try:
+            q5.create_contact_list(dirid5, "Unlogged list")
+            raised = False
+        except OSError:
+            raised = True
+        check("and so is a contact list", raised and not fake_qualtrics.STATE["lists"])
+        log5.api = real_api
+        sid5 = q5.create_ballot("Logged ballot", names)
+        check("with the log writable again, a ballot is made as usual",
+              sid5 in fake_qualtrics.STATE["surveys"])
+        q5.delete_survey(sid5)
+        httpd5.shutdown()
 
         print("\nWhen Qualtrics says no")
         q2, log2, httpd2 = client(tmp, "noprivs")

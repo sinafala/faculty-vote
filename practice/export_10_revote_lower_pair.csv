@@ -1,0 +1,27 @@
+StartDate,EndDate,Status,Progress,Duration (in seconds),Finished,RecordedDate,ResponseId,DistributionChannel,UserLanguage,PLACE1,PLACE2
+Start Date,End Date,Response Type,Progress,Duration (in seconds),Finished,Recorded Date,Response ID,Distribution Channel,User Language,"Rank the candidates in order of preference, one place per page, starting with your first choice. Each later page lists only the candidates you have not yet ranked. To rank fewer, leave the remaining places empty, or choose No one.<br><br>Your 1st choice",Your 2nd choice
+"{""ImportId"":""startdate""}","{""ImportId"":""enddate""}","{""ImportId"":""status""}","{""ImportId"":""progress""}","{""ImportId"":""duration (in seconds)""}","{""ImportId"":""finished""}","{""ImportId"":""recordeddate""}","{""ImportId"":""responseid""}","{""ImportId"":""distributionchannel""}","{""ImportId"":""userlanguage""}","{""ImportId"":""PLACE1""}","{""ImportId"":""PLACE2""}"
+2027-02-11 15:35:23,2027-02-11 15:37:40,IP Address,100,137,True,2027-02-11 15:37:40,R_practice0000,email,EN,Dee Park,Chen Wu
+2027-02-11 15:33:45,2027-02-11 15:35:26,IP Address,100,101,True,2027-02-11 15:35:26,R_practice0001,email,EN,Dee Park,Chen Wu
+2027-02-11 15:35:02,2027-02-11 15:37:43,IP Address,100,161,True,2027-02-11 15:37:43,R_practice0002,email,EN,Dee Park,Chen Wu
+2027-02-11 15:34:43,2027-02-11 15:36:31,IP Address,100,108,True,2027-02-11 15:36:31,R_practice0003,email,EN,Dee Park,Chen Wu
+2027-02-11 15:34:56,2027-02-11 15:37:52,IP Address,100,176,True,2027-02-11 15:37:52,R_practice0004,email,EN,Dee Park,Chen Wu
+2027-02-11 15:34:19,2027-02-11 15:35:16,IP Address,100,57,True,2027-02-11 15:35:16,R_practice0005,email,EN,Dee Park,Chen Wu
+2027-02-11 15:34:08,2027-02-11 15:36:32,IP Address,100,144,True,2027-02-11 15:36:32,R_practice0006,email,EN,Dee Park,Chen Wu
+2027-02-11 15:35:10,2027-02-11 15:37:08,IP Address,100,118,True,2027-02-11 15:37:08,R_practice0007,email,EN,Dee Park,Chen Wu
+2027-02-11 15:32:29,2027-02-11 15:33:17,IP Address,100,48,True,2027-02-11 15:33:17,R_practice0008,email,EN,Dee Park,Chen Wu
+2027-02-11 15:35:53,2027-02-11 15:38:42,IP Address,100,169,True,2027-02-11 15:38:42,R_practice0009,email,EN,Dee Park,Chen Wu
+2027-02-11 15:32:38,2027-02-11 15:33:36,IP Address,100,58,True,2027-02-11 15:33:36,R_practice0010,email,EN,Dee Park,Chen Wu
+2027-02-11 15:34:41,2027-02-11 15:37:12,IP Address,100,151,True,2027-02-11 15:37:12,R_practice0011,email,EN,Dee Park,Chen Wu
+2027-02-11 15:34:15,2027-02-11 15:34:56,IP Address,100,41,True,2027-02-11 15:34:56,R_practice0012,email,EN,Dee Park,Chen Wu
+2027-02-11 15:34:31,2027-02-11 15:36:57,IP Address,100,146,True,2027-02-11 15:36:57,R_practice0013,email,EN,Dee Park,Chen Wu
+2027-02-11 15:33:11,2027-02-11 15:34:48,IP Address,100,97,True,2027-02-11 15:34:48,R_practice0014,email,EN,Chen Wu,Dee Park
+2027-02-11 15:33:32,2027-02-11 15:35:23,IP Address,100,111,True,2027-02-11 15:35:23,R_practice0015,email,EN,Chen Wu,Dee Park
+2027-02-11 15:34:09,2027-02-11 15:36:20,IP Address,100,131,True,2027-02-11 15:36:20,R_practice0016,email,EN,Chen Wu,Dee Park
+2027-02-11 15:33:44,2027-02-11 15:34:49,IP Address,100,65,True,2027-02-11 15:34:49,R_practice0017,email,EN,Chen Wu,Dee Park
+2027-02-11 15:35:18,2027-02-11 15:38:18,IP Address,100,180,True,2027-02-11 15:38:18,R_practice0018,email,EN,Chen Wu,Dee Park
+2027-02-11 15:33:10,2027-02-11 15:35:45,IP Address,100,155,True,2027-02-11 15:35:45,R_practice0019,email,EN,Chen Wu,Dee Park
+2027-02-11 15:32:49,2027-02-11 15:33:59,IP Address,100,70,True,2027-02-11 15:33:59,R_practice0020,email,EN,Chen Wu,Dee Park
+2027-02-11 15:33:45,2027-02-11 15:35:29,IP Address,100,104,True,2027-02-11 15:35:29,R_practice0021,email,EN,Chen Wu,Dee Park
+2027-02-11 15:32:58,2027-02-11 15:35:36,IP Address,100,158,True,2027-02-11 15:35:36,R_practice0022,email,EN,Chen Wu,Dee Park
+2027-02-11 15:33:55,2027-02-11 15:35:18,IP Address,100,83,True,2027-02-11 15:35:18,R_practice0023,email,EN,Chen Wu,Dee Park

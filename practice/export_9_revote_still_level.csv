@@ -1,0 +1,27 @@
+StartDate,EndDate,Status,Progress,Duration (in seconds),Finished,RecordedDate,ResponseId,DistributionChannel,UserLanguage,PLACE1,PLACE2
+Start Date,End Date,Response Type,Progress,Duration (in seconds),Finished,Recorded Date,Response ID,Distribution Channel,User Language,"Rank the candidates in order of preference, one place per page, starting with your first choice. Each later page lists only the candidates you have not yet ranked. To rank fewer, leave the remaining places empty, or choose No one.<br><br>Your 1st choice",Your 2nd choice
+"{""ImportId"":""startdate""}","{""ImportId"":""enddate""}","{""ImportId"":""status""}","{""ImportId"":""progress""}","{""ImportId"":""duration (in seconds)""}","{""ImportId"":""finished""}","{""ImportId"":""recordeddate""}","{""ImportId"":""responseid""}","{""ImportId"":""distributionchannel""}","{""ImportId"":""userlanguage""}","{""ImportId"":""PLACE1""}","{""ImportId"":""PLACE2""}"
+2027-02-11 15:33:37,2027-02-11 15:35:58,IP Address,100,141,True,2027-02-11 15:35:58,R_practice0000,email,EN,Ana Rivera,Ben Osei
+2027-02-11 15:34:33,2027-02-11 15:36:02,IP Address,100,89,True,2027-02-11 15:36:02,R_practice0001,email,EN,Ana Rivera,Ben Osei
+2027-02-11 15:32:58,2027-02-11 15:34:21,IP Address,100,83,True,2027-02-11 15:34:21,R_practice0002,email,EN,Ana Rivera,Ben Osei
+2027-02-11 15:32:34,2027-02-11 15:34:15,IP Address,100,101,True,2027-02-11 15:34:15,R_practice0003,email,EN,Ana Rivera,Ben Osei
+2027-02-11 15:33:04,2027-02-11 15:34:04,IP Address,100,60,True,2027-02-11 15:34:04,R_practice0004,email,EN,Ana Rivera,Ben Osei
+2027-02-11 15:34:15,2027-02-11 15:36:31,IP Address,100,136,True,2027-02-11 15:36:31,R_practice0005,email,EN,Ana Rivera,Ben Osei
+2027-02-11 15:32:22,2027-02-11 15:35:17,IP Address,100,175,True,2027-02-11 15:35:17,R_practice0006,email,EN,Ana Rivera,Ben Osei
+2027-02-11 15:32:51,2027-02-11 15:35:34,IP Address,100,163,True,2027-02-11 15:35:34,R_practice0007,email,EN,Ana Rivera,Ben Osei
+2027-02-11 15:35:04,2027-02-11 15:37:29,IP Address,100,145,True,2027-02-11 15:37:29,R_practice0008,email,EN,Ana Rivera,Ben Osei
+2027-02-11 15:32:55,2027-02-11 15:36:03,IP Address,100,188,True,2027-02-11 15:36:03,R_practice0009,email,EN,Ana Rivera,Ben Osei
+2027-02-11 15:35:30,2027-02-11 15:37:43,IP Address,100,133,True,2027-02-11 15:37:43,R_practice0010,email,EN,Ana Rivera,Ben Osei
+2027-02-11 15:35:40,2027-02-11 15:37:57,IP Address,100,137,True,2027-02-11 15:37:57,R_practice0011,email,EN,Ana Rivera,Ben Osei
+2027-02-11 15:32:38,2027-02-11 15:34:10,IP Address,100,92,True,2027-02-11 15:34:10,R_practice0012,email,EN,Ben Osei,Ana Rivera
+2027-02-11 15:34:49,2027-02-11 15:37:25,IP Address,100,156,True,2027-02-11 15:37:25,R_practice0013,email,EN,Ben Osei,Ana Rivera
+2027-02-11 15:35:37,2027-02-11 15:37:00,IP Address,100,83,True,2027-02-11 15:37:00,R_practice0014,email,EN,Ben Osei,Ana Rivera
+2027-02-11 15:33:26,2027-02-11 15:36:29,IP Address,100,183,True,2027-02-11 15:36:29,R_practice0015,email,EN,Ben Osei,Ana Rivera
+2027-02-11 15:35:03,2027-02-11 15:36:02,IP Address,100,59,True,2027-02-11 15:36:02,R_practice0016,email,EN,Ben Osei,Ana Rivera
+2027-02-11 15:34:53,2027-02-11 15:37:46,IP Address,100,173,True,2027-02-11 15:37:46,R_practice0017,email,EN,Ben Osei,Ana Rivera
+2027-02-11 15:34:00,2027-02-11 15:35:00,IP Address,100,60,True,2027-02-11 15:35:00,R_practice0018,email,EN,Ben Osei,Ana Rivera
+2027-02-11 15:33:43,2027-02-11 15:35:41,IP Address,100,118,True,2027-02-11 15:35:41,R_practice0019,email,EN,Ben Osei,Ana Rivera
+2027-02-11 15:33:08,2027-02-11 15:33:56,IP Address,100,48,True,2027-02-11 15:33:56,R_practice0020,email,EN,Ben Osei,Ana Rivera
+2027-02-11 15:32:01,2027-02-11 15:35:01,IP Address,100,180,True,2027-02-11 15:35:01,R_practice0021,email,EN,Ben Osei,Ana Rivera
+2027-02-11 15:32:52,2027-02-11 15:35:18,IP Address,100,146,True,2027-02-11 15:35:18,R_practice0022,email,EN,Ben Osei,Ana Rivera
+2027-02-11 15:35:58,2027-02-11 15:38:08,IP Address,100,130,True,2027-02-11 15:38:08,R_practice0023,email,EN,Ben Osei,Ana Rivera

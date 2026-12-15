@@ -10,12 +10,16 @@ tested is what runs.
 
 Nothing here imports tkinter.
 """
+import contextlib
 import csv
 import datetime
 import io
+import json
 import os
+import random
 import re
 import shutil
+import time
 import zipfile
 from xml.etree import ElementTree
 
@@ -42,6 +46,24 @@ LAST_KEYS = ("lastname", "last", "surname", "familyname", "family")
 #: of them is kept. Identifying columns appear only if anonymising failed; they are removed
 #: too, and their presence is recorded as a problem.
 TIME_COLUMNS = ("StartDate", "EndDate", "RecordedDate", "Duration (in seconds)")
+
+
+def shuffled(names):
+    """The candidates in a random order. The procedure lists them in a random order, set
+    afresh for each vote and each revote; the order used is written to the vote's record."""
+    out = list(names)
+    random.SystemRandom().shuffle(out)
+    return out
+
+
+#: Seconds to wait before each further download when Qualtrics' export holds fewer ballots
+#: than Qualtrics says it has (an export can run behind for a moment after a vote closes).
+EXPORT_WAITS = (5, 10, 20)
+
+#: How long after an attempt to send the invitations ended without an answer before they may
+#: be sent again, if Qualtrics shows no mailing for the ballot. A mailing it took may not be
+#: listed at once.
+RESEND_AFTER = 90
 
 
 def strip_columns(src, dst, drop):
@@ -322,6 +344,9 @@ def invitation_html(title, survey_id, when=None):
             f"before the meeting ends.</p>"
             f"<p>${{l://SurveyLink?d=Open the ballot}}</p>"
             f"<p>The link is yours alone and works once. Your vote is anonymous.</p>"
+            f"<p>Your ballot is cast only when you reach its last page and submit it. A "
+            f"ballot left part way through is not counted, and neither is one still open "
+            f"when the vote closes.</p>"
             f'<p style="color:#666666;font-size:smaller">Ballot {html.escape(survey_id)}, '
             f"sent {stamp}.</p>")
 
@@ -374,6 +399,11 @@ def sent_verdict(t, invited):
                                    if t.get("complaints") else ""))
 
 
+#: Not a step of the session, but what next_step names when the chair's decision is what the
+#: record is waiting for.
+CHAIR = "chair"
+
+
 class VoteRun:
     """One vote in progress: a Session on disk and a Qualtrics client pointed at it."""
 
@@ -421,13 +451,26 @@ class VoteRun:
         if self.s.state == "abandoned":
             return None, ("This vote was abandoned. Begin a new vote, in a new folder, on the "
                           "Start tab.")
+        if self.s.meta.get("survey_id_deleted") and self.s.can("abandon")[0]:
+            return "abandon", ("abandon this vote again, which finishes deleting it from "
+                               "Qualtrics (an earlier attempt deleted its ballot and then "
+                               "stopped), then begin it again")
         if self.s.meta.get("invitations_failed") and self.s.can("abandon")[0]:
             return "abandon", ("abandon this vote, because not every invitation was sent, "
                                "then begin it again")
         done = {h["step"] for h in self.s.meta.get("history", [])}
         tied = (self.s.meta.get("result") or {}).get("tied")
-        if tied and self.s.can("revote")[0]:       # none started, or the last abandoned
+        if tied and self.s.can("revote")[0]:       # a group still level has no revote yet
             return "revote", session_mod.STEPS["revote"][2]
+        if self.s.state == "counted":
+            waiting = self.s.open_revotes()
+            if waiting:
+                return None, (f"The revote ({', '.join(waiting)}) is under way. Finish it and "
+                              "seal it; then this record can be sealed.")
+            final = self.s.final()
+            if final and final["needs_chair"]:
+                return CHAIR, ("record the chair's decision between "
+                               + "; and ".join(" and ".join(g) for g in final["needs_chair"]))
         for step in session_mod.ORDER:
             if step not in done and self.s.can(step)[0]:
                 return step, session_mod.STEPS[step][2]
@@ -448,16 +491,79 @@ class VoteRun:
 
     def build(self):
         self.s.require("build")
-        title = f"{self.s.meta['title']} — {', '.join(self.s.meta['candidates'])}"
-        sid = self.q.create_ballot(title, self.s.meta["candidates"])
-        self.s.complete("build", survey_id=sid)
+        m = self.s.meta
+        title = f"{m['title']} — {', '.join(m['candidates'])}"
+        order = shuffled(m["candidates"])     # a random order, set afresh for each ballot
+        # Which Qualtrics account makes the ballot: asked before anything is made, so that
+        # a failure here leaves nothing behind. _gone compares it when a deletion is refused.
+        account = self.q.whoami().get("userId")
+        sid = self.q.create_ballot(title, order,
+                                   offer=session_mod.OFFER in session_mod.ballot_parts(m))
+        try:
+            self.s.complete("build", survey_id=sid, ballot_order=order,
+                            qualtrics_user=account)
+        except Exception as e:
+            if self._not_recorded("survey_id", sid):   # made in Qualtrics, and not recorded
+                self._discard_ballot(sid, e)
+            raise
+        self.s.log.note("the candidates are listed on the ballot in a random order, set for "
+                        "this ballot: " + ", ".join(order), ballot_order=order)
         return sid
+
+    def _not_recorded(self, key, made):
+        """Whether session.json, as the folder holds it now, lacks something just made in
+        Qualtrics (key: where its id is kept, alone or in a list). The folder decides, not
+        this copy's memory of it; if the folder cannot be read, the answer is no, and what
+        was made is left alone (tools/qualtrics_leftovers.py finds anything left over)."""
+        try:
+            with open(self.s.path("session.json"), encoding="utf-8") as fh:
+                held = json.load(fh).get(key)
+        except (OSError, ValueError, AttributeError):
+            return False
+        return made not in held if isinstance(held, list) else made != held
+
+    def _discard_ballot(self, sid, why):
+        """Delete a ballot just made in Qualtrics which this vote's folder could not record
+        (session.json could not be written). Left there, nothing would know of it: building
+        again makes another, and abandoning the vote would not delete this one. If Qualtrics
+        will not delete it either, say so, with what removes it."""
+        try:
+            self.q.delete_survey(sid)
+        except QualtricsError as e:
+            if e.status != 404:
+                with contextlib.suppress(Exception):
+                    self.s.log.problem("a ballot made in Qualtrics could not be recorded in "
+                                       "this folder, and could not be deleted from Qualtrics "
+                                       "again", survey_id=sid, error=str(e))
+                raise StepError(
+                    "The ballot was made in Qualtrics, but this vote's folder could not "
+                    f"record it ({why}), and Qualtrics then refused to delete it. It holds "
+                    f"no votes. Its survey is {sid}: tell whoever looks after the program, "
+                    "who can remove it (tools/qualtrics_leftovers.py).") from e
+        with contextlib.suppress(Exception):
+            self.s.log.note("a ballot made in Qualtrics could not be recorded in this folder, "
+                            "so it was deleted from Qualtrics again; nothing was built",
+                            survey_id=sid)
+
+    def readable_report(self):
+        """The path of the sealed record's readable copy (audit_report.html). If a stop or
+        a failed write left it unwritten, it is written now. None if the record is not
+        sealed, or the copy cannot be written: the record stands without it."""
+        path = os.path.join(self.folder, "audit_report.html")
+        if os.path.exists(path):
+            return path
+        if self.s.state != "archived":
+            return None
+        with contextlib.suppress(Exception), contextlib.redirect_stdout(io.StringIO()):
+            audit_report.render(self.folder)
+        return path if os.path.exists(path) else None
 
     def preflight(self):
         """Check the built ballot against every requirement. Only a pass moves things on."""
         self.s.require("preflight")
-        passed, checks = self.q.preflight(self.s.meta["survey_id"],
-                                          expected_names=self.s.meta["candidates"])
+        passed, checks = self.q.preflight(
+            self.s.meta["survey_id"], expected_names=self.s.meta["candidates"],
+            offer=session_mod.OFFER in session_mod.ballot_parts(self.s.meta))
         self.s.record_preflight(passed, checks)
         return passed, checks
 
@@ -531,7 +637,17 @@ class VoteRun:
             dirid, f"{self.s.meta['session_id']} — eligible voters")
         made = self.s.meta.setdefault("contact_lists", [])
         made.append(lid)
-        self.s.save()
+        try:
+            self.s.save()
+        except Exception:
+            # Made in Qualtrics and not recorded here: delete it again (it is still empty),
+            # so nothing is left there that this folder does not know of. If it cannot be
+            # deleted, this copy remembers it, and deletes it with the vote's other lists.
+            if self._not_recorded("contact_lists", lid):
+                with contextlib.suppress(Exception):
+                    self.q.delete_contact_list(dirid, lid)
+                    made.remove(lid)
+            raise
         added, bad = self.q.add_contacts(dirid, lid, people)
         self.s.log.action(f"loaded {added} voters into the contact list",
                           directory=dirname, contact_list=lid, loaded=added,
@@ -547,6 +663,72 @@ class VoteRun:
                                                "replaced by this one,", strict=False)
         return added, problems
 
+    def _remove(self, s, kind, ident):
+        """Delete a vote's survey ("survey") or one of its contact lists ("contact list")
+        from Qualtrics. Returns "deleted", or "already gone" when Qualtrics no longer has
+        it. Raises QualtricsError when Qualtrics refuses and still has it, or when it cannot
+        be told which.
+
+        A second try at deleting is how a vote goes on after a deletion that Qualtrics made
+        and this folder could not record, so "already gone" must be recognised. Qualtrics
+        answers 404 to a second DELETE, of a survey or of a contact list (the live dry run,
+        15 December 2026), and a 404 is taken as gone. No other refusal is, by itself: 403
+        "forbidden" is what Qualtrics tells an account without the right, and also what it
+        says when asked to show a survey that is deleted. Such a refusal is settled by
+        _gone. Neither is believed from another account's keys, which cannot see this
+        vote."""
+        directory = None
+        try:
+            if kind == "survey":
+                self.q.delete_survey(ident)
+            else:
+                directory = s.meta.get("directory_id") or self.q.default_directory()[0]
+                self.q.delete_contact_list(directory, ident)
+            return "deleted"
+        except QualtricsError as e:
+            if e.status is None or not 400 <= e.status < 500:
+                raise                             # no answer, or Qualtrics failing: try again
+            if self._other_account(s):
+                raise QualtricsError(
+                    f"{e}\n\nThe Qualtrics keys in use are not those of the account that "
+                    "made this vote, so the program cannot tell whether this is still in "
+                    "Qualtrics. Use the keys of the account that made the vote, then try "
+                    "again.", status=e.status, code=e.code, request_id=e.request_id) from e
+            if e.status == 404 or self._gone(s, kind, ident, directory, refusal=e):
+                return "already gone"
+            raise
+
+    def _other_account(self, s):
+        """Are the keys in use another Qualtrics account's than the one that made this
+        vote's ballot? False when the vote does not say which made it (one built before
+        3.2.0). Raises QualtricsError if Qualtrics cannot be asked who the keys belong to."""
+        made_by = s.meta.get("qualtrics_user")
+        return bool(made_by) and self.q.whoami().get("userId") != made_by
+
+    def _gone(self, s, kind, ident, directory=None, refusal=None):
+        """Qualtrics refused to delete this, or to say how many ballots it holds: is it in
+        fact gone? True only when Qualtrics will not show it and does not list it among what
+        the account holds, and the keys are those of the account that made the vote. Any
+        doubt is a no, and the refusal stands. A yes is written to the vote's record."""
+        try:
+            if self._other_account(s):
+                return False
+            if kind == "survey":
+                gone = self.q.survey_gone(ident)
+            else:
+                gone = self.q.contact_list_gone(
+                    directory or s.meta.get("directory_id") or self.q.default_directory()[0],
+                    ident)
+        except QualtricsError:
+            return False
+        if gone:
+            s.log.note(f"Qualtrics refused a request about the {kind} {ident}, will not show "
+                       f"it, and does not list it among those the account holds: it is "
+                       f"already gone from Qualtrics",
+                       refused=str(refusal) if refusal else None,
+                       **{kind.replace(" ", "_"): ident})
+        return gone
+
     def _delete_list(self, s, lid, what, strict=True):
         """Delete one of a vote's contact lists from Qualtrics and record it (something
         already gone counts as deleted). strict: raise if Qualtrics refuses; otherwise record
@@ -555,18 +737,14 @@ class VoteRun:
         if lid in gone:
             return None
         try:
-            self.q.delete_contact_list(s.meta.get("directory_id")
-                                       or self.q.default_directory()[0], lid)
-            how = "deleted"
+            how = self._remove(s, "contact list", lid)
         except QualtricsError as e:
-            if e.status != 404:
-                s.log.problem(f"could not delete {what} from Qualtrics", error=str(e),
-                              contact_list=lid)
-                s.save()
-                if strict:
-                    raise
-                return "not deleted"
-            how = "already gone"
+            s.log.problem(f"could not delete {what} from Qualtrics", error=str(e),
+                          contact_list=lid)
+            s.save()
+            if strict:
+                raise
+            return "not deleted"
         gone.append(lid)
         if lid == s.meta.get("mailing_list_id"):
             s.meta["mailing_list_id_deleted"] = audit._utc()
@@ -582,22 +760,110 @@ class VoteRun:
 
     def invite(self, subject=None, body_html=None, from_name="Department of Sociology",
                from_email="noreply@qemailserver.com", confirmed_by=None):
+        """Send every voter their invitation, once.
+
+        The attempt is written to the record before Qualtrics is asked, so that an attempt
+        which ends without an answer (the connection lost, the program closed) is not simply
+        made again: that would give every voter a second link. On the next try the program
+        asks Qualtrics which mailings it holds for this ballot, takes up the one it finds,
+        and sends only if there is none."""
         self.s.require("invite")
-        n = self.s.meta.get("voters_loaded", 0)
+        m = self.s.meta
+        n = m.get("voters_loaded", 0)
+        if m.get("invite_attempt"):
+            did = self._earlier_mailing()
+            if did:
+                return did
         if confirmed_by is not None:
             self.s.log.confirm(f"Send the ballot to {n} voters now?", confirmed_by)
-        subject = subject or f"Faculty vote: {self.s.meta['title']}"
+        subject = subject or f"Faculty vote: {m['title']}"
         # Made different for every mailing, or Qualtrics blocks a second vote to the same
         # faculty within 12 hours as a duplicate (invitation_html says more).
-        body_html = body_html or invitation_html(self.s.meta["title"],
-                                                 self.s.meta["survey_id"])
-        did = self.q.send_invitations(self.s.meta["survey_id"],
-                                      self.s.meta["mailing_list_id"], subject,
-                                      body_html=body_html, from_name=from_name,
-                                      from_email=from_email)
+        body_html = body_html or invitation_html(m["title"], m["survey_id"])
+        if "${l://SurveyLink" not in body_html:
+            raise StepError("The invitation text has no ballot link in it. It must contain\n"
+                            "    ${l://SurveyLink?d=Open the ballot}\n"
+                            "or the voters will receive an email with no way to vote.")
+        m["invite_attempt"] = {"at": audit._utc(), "epoch": time.time(), "subject": subject,
+                               "text": body_html}
+        try:
+            self.s.save()
+            self.s.log.action(f"about to send the invitations to {n} voters", subject=subject)
+        except Exception:
+            # The record could not be written, and Qualtrics has not been asked for
+            # anything yet: there is no mailing to look for, so the note of an attempt goes.
+            m.pop("invite_attempt", None)
+            try:
+                self.s.save()
+            except (OSError, StepError):
+                pass                       # the next try asks Qualtrics first, which is safe
+            raise
+        try:
+            did = self.q.send_invitations(m["survey_id"], m["mailing_list_id"], subject,
+                                          body_html=body_html, from_name=from_name,
+                                          from_email=from_email)
+        except QualtricsError as e:
+            if e.status is not None and 400 <= e.status < 500:
+                # Qualtrics answered, and refused: nothing was sent, so it may be tried again.
+                m.pop("invite_attempt", None)
+                self.s.log.note("Qualtrics refused the request to send the invitations, so "
+                                "none was sent")
+                self.s.save()
+                raise
+            self.s.log.problem("the request to send the invitations ended without an answer "
+                               "from Qualtrics, so it is not known whether they went out",
+                               error=str(e))
+            raise QualtricsError(
+                "The request to send the invitations ended without an answer from Qualtrics, "
+                "so it is not known whether they went out. Nothing has been sent twice. Wait "
+                "a minute, then send again: the program first asks Qualtrics whether it took "
+                f"the first request, and sends only if it did not.\n\n{e}") from e
+        # The note of the attempt goes only as the step is saved: if the step cannot be
+        # saved, the next try still knows to ask Qualtrics before sending anything.
         self.s.complete("invite", distribution_id=did, invited=n, subject=subject,
-                        invitations_sent=False, invitation_text=body_html)
+                        invitations_sent=False, invitation_text=body_html,
+                        invite_attempt=session_mod.DROP)
         return did
+
+    def _earlier_mailing(self):
+        """After an attempt to send that ended without an answer: ask Qualtrics which
+        mailings it holds for this ballot. One: it went out, so it is taken up as this
+        vote's mailing and nothing is sent again (returns its id). None, and long enough
+        ago: nothing was sent, so sending may go ahead (returns None). Otherwise refuses."""
+        m = self.s.meta
+        was = m["invite_attempt"]
+        found = [d for d in self.q.invitations_for(m["survey_id"])
+                 if d.get("mailing_list") in (None, m.get("mailing_list_id"))]
+        if len(found) > 1:
+            m["invitations_failed"] = True
+            self.s.log.problem(f"Qualtrics holds {len(found)} mailings for this ballot, so "
+                               "voters may hold more than one link",
+                               mailings=[d["id"] for d in found])
+            self.s.save()
+            raise StepError(f"Qualtrics holds {len(found)} mailings for this ballot, so voters "
+                            "may hold more than one link each. This vote cannot go on. Abandon "
+                            "it, which deletes it from Qualtrics, then begin the vote again.")
+        if found:
+            did = found[0]["id"]
+            self.s.log.note("the earlier request to send the invitations did reach Qualtrics "
+                            "(it holds the mailing), so nothing is sent again",
+                            distribution_id=did, first_tried=was.get("at"))
+            self.s.complete("invite", distribution_id=did, invited=m.get("voters_loaded", 0),
+                            subject=was.get("subject"), invitations_sent=False,
+                            invitation_text=was.get("text"),
+                            invite_attempt=session_mod.DROP)
+            return did
+        waited = time.time() - float(was.get("epoch") or 0)
+        if waited < RESEND_AFTER:
+            raise StepError(
+                "The first request to send the invitations ended without an answer, and "
+                "Qualtrics does not show a mailing for this ballot yet. It may still appear. "
+                f"Wait {int(RESEND_AFTER - waited) + 1} seconds and send again: nothing is "
+                "sent twice.")
+        self.s.log.note("Qualtrics holds no mailing for this ballot, so the earlier request "
+                        "to send the invitations did not reach it; sending now",
+                        first_tried=was.get("at"))
+        return None
 
     def check_sent(self):
         """Ask Qualtrics whether every invitation went out. The ballot cannot be closed until
@@ -635,18 +901,15 @@ class VoteRun:
         m, done = self.s.meta, []
         if m.get("survey_id") and not m.get("survey_id_deleted"):
             try:
-                self.q.delete_survey(m["survey_id"])
-                how = "deleted"
+                how = self._remove(self.s, "survey", m["survey_id"])
             except QualtricsError as e:
-                if e.status != 404:
-                    self.s.log.problem("could not delete the ballot (the survey) from "
-                                       "Qualtrics, so the vote is not abandoned", error=str(e),
-                                       survey_id=m["survey_id"])
-                    self.s.save()
-                    raise QualtricsError(f"Could not delete the ballot from Qualtrics, so the "
-                                         f"vote is not abandoned. Try again; nothing is "
-                                         f"lost.\n\n{e}") from e
-                how = "already gone"
+                self.s.log.problem("could not delete the ballot (the survey) from "
+                                   "Qualtrics, so the vote is not abandoned", error=str(e),
+                                   survey_id=m["survey_id"])
+                self.s.save()
+                raise QualtricsError(f"Could not delete the ballot from Qualtrics, so the "
+                                     f"vote is not abandoned. Try again; nothing is "
+                                     f"lost.\n\n{e}") from e
             m["survey_id_deleted"] = audit._utc()
             self.s.log.action(f"the ballot (the survey) {how} from Qualtrics",
                               survey_id=m["survey_id"])
@@ -685,16 +948,74 @@ class VoteRun:
         self.s.complete("close", closed_with=after.get("finished"))
         return after
 
-    def download(self):
+    def download(self, wait=time.sleep):
         """Download the ballots, take out their times (and any identifying column), and store
-        them, read-only. The download itself is a temporary file, deleted at once."""
+        them, read-only. The download itself is a temporary file, deleted at once.
+
+        Before anything is stored, the ballots in the download are counted against the
+        number Qualtrics says it holds. If the download has fewer, it is asked for again (an
+        export can run behind for a moment); if it still has fewer, nothing is stored and
+        the step may be taken again. If an earlier attempt stored the ballots and stopped
+        before recording the step, they are not downloaded again."""
         self.s.require("download")
+        if self.s.responses_stored():
+            self.s.log.note("the ballots were already stored by an earlier attempt, which "
+                            "stopped before recording the step; they were not downloaded "
+                            "again")
+        else:
+            self._fetch_ballots(wait)
+        n = os.path.getsize(self.s.path("responses.csv"))
+        stored = self._ballots_in(self.s.path("responses.csv"))
+        self.s.complete("download", bytes=n, ballots_stored=stored)
+        return self.s.path("responses.csv"), n
+
+    def _ballots_in(self, path):
+        """How many voters' responses a stored or downloaded export holds, or None if it
+        cannot be read (the count will say why). This is the number to set against what
+        Qualtrics says it holds, so it includes any response never submitted: those are
+        left out of the count, but they are in the file, and Qualtrics may count them."""
+        names = (self.s.meta["candidates"] if session_mod.ranking_only(self.s.meta) else None)
+        try:
+            with open(path, newline="", encoding="utf-8-sig") as fh:
+                _, ballots, left_out = tally.read_qualtrics_full(fh, quiet=True, names=names)
+            return len(ballots) + sum(1 for _, why in left_out if why == tally.UNFINISHED)
+        except (tally.CountError, OSError, ValueError):
+            return None
+
+    def _fetch_ballots(self, wait):
         tmp = self.s.path("_download.csv")
         kept = self.s.path("_ballots.csv")
+        sid = self.s.meta["survey_id"]
         try:
-            self.q.export_responses(self.s.meta["survey_id"], tmp)
-            removed = strip_columns(tmp, kept,
-                                    TIME_COLUMNS + tuple(report.IDENTIFIER_COLUMNS))
+            for i, pause in enumerate((0,) + tuple(EXPORT_WAITS)):
+                if pause:
+                    wait(pause)
+                self.q.export_responses(sid, tmp)
+                removed = strip_columns(tmp, kept,
+                                        TIME_COLUMNS + tuple(report.IDENTIFIER_COLUMNS))
+                held, got = self.q.counts(sid).get("finished") or 0, self._ballots_in(kept)
+                if got is None or got >= held:
+                    break
+                self.s.log.note(f"the download holds {got} ballots, but Qualtrics says it has "
+                                f"{held}; " + ("asking for it again"
+                                               if i < len(EXPORT_WAITS) else "giving up"),
+                                downloaded=got, qualtrics=held)
+            else:
+                self.s.log.problem(f"the download still holds fewer ballots ({got}) than "
+                                   f"Qualtrics says it has ({held}); nothing was stored",
+                                   downloaded=got, qualtrics=held)
+                raise QualtricsError(
+                    f"Qualtrics says it holds {held} ballots, but its download has only "
+                    f"{got}. Nothing has been stored, and nothing is lost: the ballots are "
+                    f"still in Qualtrics. Wait a minute, then download again.")
+            closed_with = self.s.meta.get("closed_with")
+            if closed_with is not None and held > closed_with:
+                self.s.log.problem(f"Qualtrics held {closed_with} ballots when the vote was "
+                                   f"closed, and {held} when they were downloaded: "
+                                   f"{held - closed_with} arrived after closing",
+                                   at_closing=closed_with, at_download=held)
+                self.s.meta["arrived_after_closing"] = held - closed_with
+            self.s.meta["ballots_in_qualtrics"] = held
             identifiers = [c for c in removed if c in report.IDENTIFIER_COLUMNS]
             if identifiers:
                 self.s.meta["identifiers_removed"] = identifiers
@@ -705,6 +1026,9 @@ class VoteRun:
                             "started and submitted)" + (" and voter identifiers"
                                                          if identifiers else ""),
                             removed=removed)
+            # What was found is saved before the ballots are stored: a later try that finds
+            # them stored does not download again, and must still know it.
+            self.s.save()
             self.s.record_responses(kept)
         finally:
             for p in (tmp, kept):
@@ -712,16 +1036,27 @@ class VoteRun:
                     os.remove(p)
                 except OSError:
                     pass
-        n = os.path.getsize(self.s.path("responses.csv"))
-        self.s.complete("download", bytes=n)
-        return self.s.path("responses.csv"), n
 
     def export_checks(self):
         """The checks on the stored ballots, with the one the stored file cannot show: voter
         identifiers found in the download (they were removed before storing)."""
-        checks = report.check_export(self.s.path("responses.csv"), self.s.meta["eligible"])
-        found = self.s.meta.get("identifiers_removed")
+        m = self.s.meta
+        try:
+            checks = report.check_export(
+                self.s.path("responses.csv"), m["eligible"],
+                names=m["candidates"] if session_mod.ranking_only(m) else None)
+        except tally.CountError as e:
+            checks = [("PROBLEM", f"The stored ballots cannot be read: {e}")]
+        late = m.get("arrived_after_closing")
+        if late:
+            checks.append(("PROBLEM", (f"{late} ballot(s) reached Qualtrics after the vote was "
+                                       f"closed. They are in the stored file and are counted; "
+                                       f"the chair should know.")))
+        found = m.get("identifiers_removed")
         if found:
+            # The stored file has had them removed, so its own check finds none: that line
+            # would contradict this one.
+            checks = [c for c in checks if not c[1].startswith("No voter identifiers")]
             checks.insert(0, ("PROBLEM", "The download carried voter identifiers ("
                               + ", ".join(found) + "), so Anonymize responses was not on when "
                               "these ballots were cast and the ballot was not secret. They were "
@@ -736,29 +1071,79 @@ class VoteRun:
 
     def count(self):
         self.s.require("count")
+        m = self.s.meta
         path = self.s.path("responses.csv")
-        names, rows = tally.read_qualtrics(open(path, encoding="utf-8-sig"), quiet=True)
-        a = tally.analyze(names, rows)
-        revote = bool(self.s.meta.get("parent"))  # a revote's tie goes to the chair
-        txt, html = report.build_report(path, eligible=self.s.meta["eligible"],
-                                        title=self.s.meta["title"],
-                                        survey_id=self.s.meta.get("survey_id"),
-                                        checks=self.export_checks(), revote=revote)
+        revote = bool(m.get("parent"))            # candidates it leaves level: the chair
+        names = m["candidates"] if session_mod.ranking_only(m) else None
+        try:
+            with open(path, encoding="utf-8-sig", newline="") as fh:
+                got, rows = tally.read_qualtrics(fh, quiet=True, names=names)
+            a = tally.analyze(got, rows, rank_only=names is not None)
+            txt, html = report.build_report(path, eligible=m["eligible"], title=m["title"],
+                                            survey_id=m.get("survey_id"),
+                                            checks=self.export_checks(), revote=revote,
+                                            names=names)
+        except tally.CountError as e:
+            self.s.log.problem("the stored ballots could not be counted", reason=str(e))
+            raise StepError(
+                f"The ballots could not be counted: {e}\n\nNothing has been deleted from "
+                "Qualtrics, and the ballots are in this vote's folder as they were "
+                "downloaded. Change nothing in the folder, and tell whoever looks after the "
+                "program.") from e
+        if names is None and sorted(got) != sorted(m["candidates"]):
+            self.s.log.problem("the ballots name other candidates than this vote's",
+                               in_the_ballots=got, in_the_vote=m["candidates"])
+            raise StepError(
+                "The ballots downloaded are about " + ", ".join(got) + ", not this vote's "
+                "candidates (" + ", ".join(m["candidates"]) + "). Nothing has been deleted "
+                "from Qualtrics. Change nothing in the folder, and tell whoever looks after "
+                "the program.")
+        status = report.status_line(a, revote, m["eligible"])
         for name, data in (("result.txt", txt), ("result.html", html)):
             with open(self.s.path(name), "w", encoding="utf-8") as fh:
                 fh.write(data)
-        self.s.record_result(a, report.status_line(a, revote),
-                             [self.s.path("result.txt"), self.s.path("result.html")])
-        return a, report.status_line(a, revote)
+        self.s.record_result(a, status, [self.s.path("result.txt"),
+                                         self.s.path("result.html")])
+        return a, status
 
     def needs_revote(self):
-        """Whether the count calls for a revote: a tie, in a vote that is not itself the
-        revote (the procedure allows one; after it, the chair decides)."""
-        res = self.s.meta.get("result") or {}
-        return bool(res.get("tied")) and not self.s.meta.get("parent")
+        """Whether a revote is to be started now: the count left a group of candidates
+        level, quorum was met, and that group has had no revote that decided (every tie is
+        broken, wherever it sits). Not for a revote's own result: the chair places those."""
+        return any(stage == "open" for _, stage, _ in self.s.revote_groups())
+
+    def needs_chair(self):
+        """The groups a revote left level, whose order the chair has yet to decide."""
+        final = self.s.final() if self.s.state == "counted" else None
+        return [list(g) for g in final["needs_chair"]] if final else []
+
+    def record_chair_decision(self, order, reasons, chair):
+        """Record the chair's decision between candidates a revote left level."""
+        return self.s.record_chair_decision(order, reasons, chair)
+
+    def tie_stage(self):
+        """Where this vote stands with candidates left level, for the windows (one of
+        guide.TIE_STAGES): None, not counted; "none", nothing to revote (no tie, or below
+        quorum, or a revote that decided); "level", this is a revote and it left them level;
+        "start", a level group needs its revote started; "under_way", a revote is running;
+        "chair", the chair's decision is awaited; "done", every tie is decided."""
+        m = self.s.meta
+        res = m.get("result")
+        if not res:
+            return None
+        if res.get("quorum_met") is False or not res.get("tied"):
+            return "none"
+        if m.get("parent"):
+            return "level"
+        stages = [stage for _, stage, _ in self.s.revote_groups()]
+        if "under_way" in stages:
+            return "under_way"
+        if "open" in stages:
+            return "start"
+        return "chair" if self.needs_chair() else "done"
 
     def start_revote(self):
-        """Begin a revote between the tied candidates. Returns a VoteRun for it."""
+        """Begin the revote for the next group still level. Returns a VoteRun for it."""
         child = self.s.start_revote()
         run = VoteRun(child, self.q.client_id, self.q.client_secret, self.q.datacenter,
                       base_url=self.q._base_url or None)
@@ -783,27 +1168,21 @@ class VoteRun:
             m = s.meta
             if m.get("state") not in ("downloaded", "counted", "archived"):
                 continue                                  # its ballots are not safe yet
-            for key, what, fn in (
-                    ("survey_id", "the ballot (the survey)",
-                     lambda m=m: self.q.delete_survey(m["survey_id"])),
-                    ("mailing_list_id", "the voter list (the contact list)",
-                     lambda m=m: self.q.delete_contact_list(m["directory_id"],
-                                                            m["mailing_list_id"]))):
+            for key, kind, what in (
+                    ("survey_id", "survey", "the ballot (the survey)"),
+                    ("mailing_list_id", "contact list", "the voter list (the contact list)")):
                 if not m.get(key) or m.get(f"{key}_deleted"):
                     continue
                 try:
-                    fn()
-                    how = "deleted"
+                    how = self._remove(s, kind, m[key])
                 except QualtricsError as e:
-                    if e.status != 404:
-                        s.log.problem(f"could not delete {what} from Qualtrics", error=str(e),
-                                      **{key: m[key]})
-                        s.save()
-                        raise QualtricsError(
-                            f"Could not delete {what} of '{m['title']}' from Qualtrics, so the "
-                            f"record is not sealed. Try sealing again; nothing is lost.\n\n"
-                            f"{e}") from e
-                    how = "already gone"
+                    s.log.problem(f"could not delete {what} from Qualtrics", error=str(e),
+                                  **{key: m[key]})
+                    s.save()
+                    raise QualtricsError(
+                        f"Could not delete {what} of '{m['title']}' from Qualtrics, so the "
+                        f"record is not sealed. Try sealing again; nothing is lost.\n\n"
+                        f"{e}") from e
                 m[f"{key}_deleted"] = audit._utc()
                 s.log.action(f"{what} {how} from Qualtrics; the ballots are kept in this "
                              f"folder", **{key: m[key]})
@@ -824,6 +1203,38 @@ class VoteRun:
         return ([(os.path.basename(f), c, d) for f, rep in collected
                  for lvl, c, d in rep.rows if lvl == verify_audit.FAIL], len(collected))
 
+    def _nothing_left_behind(self):
+        """Before the vote is deleted from Qualtrics: ask how many ballots it holds, and
+        refuse if that is more than are stored here (one that arrived after the download
+        would be lost for good). A vote already gone from Qualtrics has nothing to lose."""
+        m = self.s.meta
+        if not m.get("survey_id") or m.get("survey_id_deleted"):
+            return
+        stored = self._ballots_in(self.s.path("responses.csv"))
+        if stored is None:
+            stored = (m.get("result") or {}).get("ballots")
+        try:
+            held = self.q.counts(m["survey_id"]).get("finished") or 0
+        except QualtricsError as e:
+            if e.status == 404 or (e.status is not None and 400 <= e.status < 500
+                                   and self._gone(self.s, "survey", m["survey_id"],
+                                                  refusal=e)):
+                return                              # already gone
+            raise QualtricsError(
+                "Could not ask Qualtrics how many ballots it holds, so nothing has been "
+                f"deleted and nothing has been sealed. Try sealing again.\n\n{e}") from e
+        if stored is not None and held > stored:
+            self.s.log.problem(f"Qualtrics holds {held} ballots and this folder holds "
+                               f"{stored}, so nothing was deleted from Qualtrics and nothing "
+                               f"was sealed", qualtrics=held, stored=stored)
+            raise StepError(
+                f"Qualtrics now holds {held} ballots, but this folder holds {stored}: a ballot "
+                "reached Qualtrics after the download. Nothing has been deleted from "
+                "Qualtrics and nothing has been sealed, so nothing is lost. Change nothing in "
+                "the folder, and tell whoever looks after the program.")
+        self.s.log.note(f"Qualtrics holds {held} ballots and this folder holds {stored}: "
+                        f"nothing would be left behind", qualtrics=held, stored=stored)
+
     def archive(self):
         """Verify the record in this folder; only if it verifies, delete the vote from
         Qualtrics; then seal the record, write the readable report, and verify it again.
@@ -833,26 +1244,78 @@ class VoteRun:
         and the count reproduced from them. If any check fails, nothing is deleted and nothing
         sealed. Nothing is sealed unless the deletion succeeded."""
         self.s.require("archive")
+        # A revote's last step may have been saved and not logged (the program stopped
+        # there): opening its record enters it, so that it verifies.
+        self.s.reconcile_revotes()
+        # An earlier attempt to seal may have deleted the vote from Qualtrics and then
+        # stopped: what is said below is then about that, not about ballots still there.
+        gone = bool(self.s.meta.get("survey_id_deleted"))
         failures, checked = self.verify_before_deleting()
         if failures:
             self.s.log.problem("the record in this folder did not verify, so nothing was "
-                               "deleted from Qualtrics and nothing was sealed",
+                               + ("sealed" if gone else
+                                  "deleted from Qualtrics and nothing was sealed"),
                                failures=[f"{n}: {c}: {d}" for n, c, d in failures])
             raise StepError(
-                "The record in this folder did not verify, so nothing has been deleted from "
-                "Qualtrics and nothing has been sealed. The ballots are still in Qualtrics.\n\n"
+                "The record in this folder did not verify, so "
+                + ("nothing has been sealed. An earlier attempt to seal already deleted the "
+                   "vote from Qualtrics; the ballots are in this folder.\n\n" if gone else
+                   "nothing has been deleted from Qualtrics and nothing has been sealed. The "
+                   "ballots are still in Qualtrics.\n\n")
                 + "".join(f"  {n}: {c}: {d}\n" for n, c, d in failures)
                 + "\nChange nothing in the folder, and tell whoever looks after the program.")
-        self.s.log.note("the record in this folder verified, so the vote may be deleted from "
-                        "Qualtrics", sessions=checked)
+        self.s.log.note("the record in this folder verified, so "
+                        + ("it may be sealed (the vote was deleted from Qualtrics by an "
+                           "earlier attempt to seal)" if gone else
+                           "the vote may be deleted from Qualtrics"), sessions=checked)
+        self._nothing_left_behind()
         deleted = self.remove_from_qualtrics()
-        manifest = self.s.archive()
-        out, ok = audit_report.render(self.s.folder)
+        notes, manifest, whole = [], None, True
+        try:
+            manifest = self.s.archive()
+        except OSError as e:
+            if self.s.state != "archived":
+                raise StepError(
+                    "The record could not be sealed, because a file in the vote's folder "
+                    "could not be written. The vote is already deleted from Qualtrics; its "
+                    f"ballots are safe in this folder. Seal the record again.\n\n{e}") from e
+            # Sealed: session.json says so and the manifest is written. What failed is the
+            # log's last entry, which is entered now, or when the vote is next opened.
+            try:
+                self.s.reconcile()
+            except OSError as e2:
+                whole = False
+                notes.append("The record is sealed, but the last entry of its log could not "
+                             "be written. It is written when the vote is next opened, and "
+                             "the readable copy of the record (audit_report.html) with it; "
+                             f"check the record again then.\n\n{e2}")
+            try:
+                with open(self.s.path("manifest.json"), encoding="utf-8") as fh:
+                    manifest = json.load(fh)
+            except (OSError, ValueError):
+                manifest = {"files": [], "final": self.s.meta.get("final")}
+        # From here the record is sealed, and nothing below can unseal it: a failure is a
+        # note about a sealed record, never a failure to seal.
+        out = None
+        try:
+            if whole:           # not of a record whose log lacks its last entry: it would
+                out, _ = audit_report.render(self.s.folder)   # say the record fails
+        except Exception as e:  # noqa: BLE001  (a readable copy; the record stands without it)
+            notes.append("The record is sealed, but its readable copy (audit_report.html) "
+                         "could not be written. It is written when the record is next "
+                         f"opened.\n\n{e}")
+        # A revote sealed just as the program stopped may lack its readable copy.
+        for child, m in self.s._children():
+            if whole and m and m.get("state") == "archived" \
+                    and not os.path.exists(self.s.path(child, "audit_report.html")):
+                with contextlib.suppress(Exception), contextlib.redirect_stdout(io.StringIO()):
+                    audit_report.render(self.s.path(child))
         collected = verify_audit.verify_session(self.s.folder)
         rows = [r for _, rep in collected for r in rep.rows]
         failures = [r for r in rows if r[0] == verify_audit.FAIL]
         return {"manifest": manifest, "report": out, "verified": not failures,
-                "failures": failures, "sessions": len(collected), "deleted": deleted}
+                "failures": failures, "sessions": len(collected), "deleted": deleted,
+                "final": manifest.get("final"), "notes": notes}
 
 
 def list_sessions(root):

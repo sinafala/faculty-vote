@@ -631,10 +631,133 @@ def main():
         check("sealing the first vote then verifies both, and says where its folder is",
               first_state == "archived" and bool(told) and "record verified" in told[-1]
               and first.folder in told[-1], first_state)
+        check("and it wrote the final ranking, the revote's order first, and says so",
+              os.path.exists(os.path.join(first.folder, "final_result.html"))
+              and "The final ranking: Ana Rivera, then Ben Osei" in told[-1]
+              and "final_result.html" in told[-1], told[-1][-200:])
         check("and only then is the window cleared", app.run is None
               and not app.rec_txt.get("1.0", "end").strip())
         check("the message names the readable report sealing wrote",
               bool(told) and "audit_report.html" in told[-1])
+
+        print("\nA revote that leaves them level: the chair's decision, then the seal")
+        app.operator.set(ADMIN)
+        fake_qualtrics.EXPORT_CSV = os.path.join(HERE, "practice", "export_3_tie_revote_needed.csv")
+        lvl = whole_vote(VoteRun.start(records, "Level twice", NAMES, 25, ADMIN, "CID", "SECRET",
+                                       "pdx1", url, folder=os.path.join(tmp, "level twice")))
+        app.run = lvl
+        app.refresh()
+        check("with a tie, the Revote tab's task is to start the revote, not the chair's",
+              live("revote") and not live("chair") and not live("archive")
+              and "A revote is required between Ana Rivera and Ben Osei"
+              in app.revote_lbl.cget("text"), app.revote_lbl.cget("text")[:60])
+        fake_qualtrics.EXPORT_CSV = os.path.join(HERE, "practice",
+                                                 "export_9_revote_still_level.csv")
+        kid = whole_vote(lvl.start_revote())
+        fake_qualtrics.EXPORT_CSV = os.path.join(HERE, "practice", "export_1_clear_winner.csv")
+        app.run = kid
+        app.refresh()
+        check("in the revote, the tab says they are still level and the chair decides",
+              "Still level after the revote" in app.revote_lbl.cget("text")
+              and not live("revote") and live("archive"))
+        app.do_archive()
+        settle()
+        check("sealing the revote returns to the first vote, on the Revote tab, for the chair",
+              app.run.folder == lvl.folder and app.current_tab() == "revote"
+              and live("chair") and not live("revote") and not live("archive")
+              and "record the chair's decision" in app.log.get("1.0", "end"),
+              app.current_tab())
+        check("the strip names the chair's decision as what is still to do",
+              "Record the chair's decision" in strip_text("revote"), strip_text("revote"))
+        errors.clear()
+        app.do_chair((["Ben Osei", "Ana Rivera"], "", "Maria Delgado"))
+        check("a decision without written reasons is refused",
+              bool(errors) and "reasons in writing" in errors[-1] and live("chair"))
+        errors.clear()
+        app.do_chair((["Ben Osei", "Ana Rivera"], "The stronger fit with the search.",
+                      "Maria Delgado"))
+        pump()
+        check("with the decision recorded, the window moves to the Record tab to seal",
+              app.current_tab() == "rec" and live("archive") and not live("chair")
+              and "Every tie has been decided" in app.revote_lbl.cget("text"))
+        told = []
+        mb.showinfo = lambda t, m=None, **k: told.append(str(m))
+        app.do_archive()
+        settle()
+        mb.showinfo = lambda t, m=None, **k: None
+        with open(os.path.join(lvl.folder, "final_result.txt"), encoding="utf-8") as fh:
+            final_text = fh.read()
+        check("sealing writes the final ranking with the chair's order, name and reasons",
+              "1. Ben Osei" in final_text and "Maria Delgado" in final_text
+              and "The stronger fit with the search." in final_text and app.run is None)
+        opened, keep_open = [], app._open
+        app._open = opened.append
+        app.run = lvl                             # the sealed vote, opened again
+        app.show_result()
+        app.do_open_result()
+        shown = app.result_txt.get("1.0", "end")
+        check("opened again, the Result tab shows the whole vote's result, the final result "
+              "first, and Open the written result opens that page",
+              shown.splitlines()[3] == "FINAL RESULT: The order is decided."
+              and "3. The chair's decision between" in shown
+              and opened == [os.path.join(lvl.folder, "final_result.html")], str(opened))
+        app.run, app._open = None, keep_open
+        app.show_result()
+
+        print("\nOpening a vote whose revote is under way opens the revote")
+        app.operator.set(ADMIN)
+        fake_qualtrics.EXPORT_CSV = os.path.join(HERE, "practice", "export_3_tie_revote_needed.csv")
+        par = whole_vote(VoteRun.start(records, "Waiting on a revote", NAMES, 25, ADMIN, "CID",
+                                       "SECRET", "pdx1", url,
+                                       folder=os.path.join(tmp, "waiting")))
+        fake_qualtrics.EXPORT_CSV = os.path.join(HERE, "practice", "export_1_clear_winner.csv")
+        kid2 = par.start_revote()
+        keep_ask = ballot_app.filedialog.askdirectory
+        ballot_app.filedialog.askdirectory = lambda **k: par.folder
+        app.client_id.set("CID")
+        app.secret.set("SECRET")
+        keep_resume = VoteRun.resume
+        VoteRun.resume = classmethod(lambda cls, folder, operator, cid="", sec="", base_url=None:
+                                     keep_resume(folder, operator, cid, sec, base_url=url))
+        app.do_open()
+        VoteRun.resume = keep_resume
+        ballot_app.filedialog.askdirectory = keep_ask
+        check("the window holds the revote, and says why",
+              app.run is not None and app.run.folder == kid2.folder
+              and "has a revote under way" in app.log.get("1.0", "end"),
+              app.run.folder if app.run else None)
+        check("where the first vote could not have been sealed anyway",
+              not par.can("archive")[0] and "is not finished" in par.can("archive")[1])
+        app.do_abandon(reason="test over", asked=True)
+        settle()
+
+        print("\nNothing can stop a step without the window saying so")
+        app.run = par
+        app.refresh()
+        errors.clear()
+        def exits():
+            raise SystemExit("an exit from inside a step")
+        app.work("A step that exits", exits)
+        settle()
+        check("an exit raised inside a step is reported, and the window is free again",
+              not app.busy and bool(errors) and "SystemExit" in errors[-1],
+              errors[-1][-60:] if errors else "")
+        errors.clear()
+        gate = __import__("threading").Event()
+        app.work("A slow step", gate.wait)
+        pump(5)
+        told = []
+        mb.showinfo = lambda t, m=None, **k: told.append(str(m))
+        closed = app.on_close()
+        mb.showinfo = lambda t, m=None, **k: None
+        check("the window will not close while a step is running, and says so",
+              closed is False and bool(told) and "still running" in told[-1]
+              and root.winfo_exists())
+        gate.set()
+        settle()
+        app.run = None
+        app.forget_vote()
+        app.refresh()
 
         print("\nStarting a revote clears the first vote's read-outs, but not its voters")
         app.operator.set(ADMIN)
@@ -664,12 +787,17 @@ def main():
         d.ok()
         check("it will not begin without a folder", d.result is None)
         d.folder.set(os.path.join(tmp, "another vote"))
-        d.cands[0].set("Only One")
+        for v in d.cands:
+            v.set("")
         d.ok()
-        check("it will not begin with one candidate", d.result is None)
+        check("it will not begin with no candidate", d.result is None)
+        d.cands[0].set("Only One")
         d.cands[1].set("Only One")
         d.ok()
         check("it will not accept two candidates with the same name", d.result is None)
+        d.cands[1].set("Some|One")
+        d.ok()
+        check("nor a name with the | character, which the record uses", d.result is None)
         d.cands[1].set("Someone Else")
         d.eligible.set("nonsense")
         d.ok()
@@ -809,7 +937,128 @@ def main():
         check("Forget them… removes them, empties the boxes, and greys itself",
               keystore.load() is None and app.typed_keys() == ("", "")
               and app.forget_btn.instate(["disabled"]) and not app.connected)
+
+        print("\nSaying why, when the Mac is about to ask for the login password")
+        real, events = keystore._memory, []
+
+        class Guarded(keystore._Memory):
+            """A store that asks its user before it opens, replaces or removes what another
+            copy of the program kept, as a Mac's Keychain does, and can be forbidden to."""
+            trusted = quiet = False
+
+            def quietly(self, read):
+                self.quiet = True
+                try:
+                    return read()
+                finally:
+                    self.quiet = False
+
+            def _ask(self, service, account):
+                if (service, account) in self.items and not self.trusted:
+                    if self.quiet:
+                        raise keystore.WouldAsk
+                    events.append("the system asks")
+
+            def get_password(self, service, account):
+                self._ask(service, account)
+                return super().get_password(service, account)
+
+            def set_password(self, service, account, value):
+                self._ask(service, account)
+                super().set_password(service, account, value)
+                self.trusted = True              # what this copy kept is its own
+
+            def delete_password(self, service, account):
+                self._ask(service, account)
+                super().delete_password(service, account)
+
+        def short():
+            return " | ".join(e[:38] for e in events)
+        g = keystore._memory = Guarded()
+        keystore.save("CID", "SECRET")
+        g.trusted = False                        # as another copy of the program finds them
+        mb.showinfo = lambda t, m=None, **k: events.append(str(m))
+        mb.askyesno = lambda *a, **k: True
+        app.kept = None
+        app.load_kept_keys()
+        check("at the start, the program says why, and only then does the system ask",
+              len(events) == 2 and "Faculty Vote is about to read the Qualtrics keys" in events[0]
+              and "login password" in events[0] and events[1] == "the system asks", short())
+        check("and the keys are then filled in", app.typed_keys() == ("CID", "SECRET"))
+        del events[:]
+        app.clear_window()
+        check("when the window is cleared after a vote, it says the keys are read again",
+              len(events) == 2 and "cleared for the next vote" in events[0]
+              and events[1] == "the system asks" and app.typed_keys() == ("CID", "SECRET"),
+              short())
+        del events[:]
+        app.secret.set("SECRET5")
+        app.do_check()
+        settle()
+        check("before other keys replace them, it says so first",
+              len(events) == 2 and "in place of the ones kept there" in events[0]
+              and events[1] == "the system asks" and keystore.load() == ("CID", "SECRET5"),
+              short())
+        g.trusted = False
+        del events[:]
+        app.do_forget_keys()
+        pump()
+        check("before Forget them… removes them, it says so first, and the system asks once",
+              len(events) == 2 and "about to remove the Qualtrics keys" in events[0]
+              and events[1] == "the system asks" and not g.items
+              and app.typed_keys() == ("", ""), short())
+        keystore.save("CID", "SECRET")           # this copy's own: the system will not ask
+        del events[:]
+        app.load_kept_keys()
+        check("about keys this copy kept, nothing is said, and they are filled in",
+              not events and app.typed_keys() == ("CID", "SECRET"), short())
+        check("no message carried a key", not any("SECRET" in e for e in events))
+        keystore._memory = real
+        mb.showinfo = lambda t, m=None, **k: None
+        app.client_id.set("")
+        app.secret.set("")
+        app.kept = None
+        app.connected = False
+        app.show_key_status()
         os.environ.pop("QUALTRICS_BASE_URL", None)
+
+        print("\nA sealed vote whose readable copy could not be written")
+        import audit_report
+        keep_csv = fake_qualtrics.EXPORT_CSV
+        fake_qualtrics.EXPORT_CSV = os.path.join(HERE, "practice", "export_1_clear_winner.csv")
+        nocopy = whole_vote(VoteRun.start(records, "No readable copy", NAMES, 25, ADMIN, "CID",
+                                          "SECRET", "pdx1", url,
+                                          folder=os.path.join(tmp, "no readable copy")))
+        fake_qualtrics.EXPORT_CSV = keep_csv
+        copy_path = os.path.join(nocopy.folder, "audit_report.html")
+        keep_render = audit_report.render
+
+        def no_room(folder):
+            raise OSError(28, "No space left on device")
+        audit_report.render = no_room
+        app.run, told = nocopy, []
+        app.refresh()
+        mb.showinfo = lambda t, m=None, **k: told.append(str(m))
+        app.do_archive()
+        settle()
+        mb.showinfo = lambda t, m=None, **k: None
+        audit_report.render = keep_render
+        check("the vote is sealed, and the window says so: not that it could not be sealed",
+              nocopy.state == "archived" and bool(told) and "record verified" in told[-1],
+              told[-1][:70] if told else "nothing said")
+        check("it does not point to a readable copy that is not there, and says how to "
+              "write it", bool(told) and "could not be written just now" in told[-1]
+              and "is the readable record" not in told[-1] and not os.path.exists(copy_path))
+        app.run = VoteRun.resume(nocopy.folder, ADMIN, "CID", "SECRET", base_url=url)
+        app.refresh()
+        pump()
+        check("opened again, Open the audit report is live", live("openaudit"))
+        opened.clear()
+        app.do_open_audit()
+        check("and it writes the readable copy, then opens it",
+              opened == [copy_path] and os.path.exists(copy_path), str(opened))
+        app.run = None
+        app.refresh()
 
         print("\nThe About box")
         shown = []

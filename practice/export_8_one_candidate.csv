@@ -1,0 +1,27 @@
+StartDate,EndDate,Status,Progress,Duration (in seconds),Finished,RecordedDate,ResponseId,DistributionChannel,UserLanguage,OFFER1
+Start Date,End Date,Response Type,Progress,Duration (in seconds),Finished,Recorded Date,Response ID,Distribution Channel,User Language,Does Ana Rivera meet the basic requirements of the search?
+"{""ImportId"":""startdate""}","{""ImportId"":""enddate""}","{""ImportId"":""status""}","{""ImportId"":""progress""}","{""ImportId"":""duration (in seconds)""}","{""ImportId"":""finished""}","{""ImportId"":""recordeddate""}","{""ImportId"":""responseid""}","{""ImportId"":""distributionchannel""}","{""ImportId"":""userlanguage""}","{""ImportId"":""OFFER1""}"
+2027-02-11 15:32:48,2027-02-11 15:35:07,IP Address,100,139,True,2027-02-11 15:35:07,R_practice0000,email,EN,Yes
+2027-02-11 15:35:51,2027-02-11 15:37:54,IP Address,100,123,True,2027-02-11 15:37:54,R_practice0001,email,EN,Yes
+2027-02-11 15:34:40,2027-02-11 15:36:05,IP Address,100,85,True,2027-02-11 15:36:05,R_practice0002,email,EN,Yes
+2027-02-11 15:34:14,2027-02-11 15:34:55,IP Address,100,41,True,2027-02-11 15:34:55,R_practice0003,email,EN,Yes
+2027-02-11 15:35:38,2027-02-11 15:36:18,IP Address,100,40,True,2027-02-11 15:36:18,R_practice0004,email,EN,Yes
+2027-02-11 15:34:55,2027-02-11 15:37:00,IP Address,100,125,True,2027-02-11 15:37:00,R_practice0005,email,EN,Yes
+2027-02-11 15:32:34,2027-02-11 15:35:10,IP Address,100,156,True,2027-02-11 15:35:10,R_practice0006,email,EN,Yes
+2027-02-11 15:32:31,2027-02-11 15:34:06,IP Address,100,95,True,2027-02-11 15:34:06,R_practice0007,email,EN,Yes
+2027-02-11 15:34:34,2027-02-11 15:35:47,IP Address,100,73,True,2027-02-11 15:35:47,R_practice0008,email,EN,Yes
+2027-02-11 15:33:53,2027-02-11 15:35:15,IP Address,100,82,True,2027-02-11 15:35:15,R_practice0009,email,EN,Yes
+2027-02-11 15:33:22,2027-02-11 15:35:45,IP Address,100,143,True,2027-02-11 15:35:45,R_practice0010,email,EN,Yes
+2027-02-11 15:32:35,2027-02-11 15:35:04,IP Address,100,149,True,2027-02-11 15:35:04,R_practice0011,email,EN,Yes
+2027-02-11 15:32:41,2027-02-11 15:34:37,IP Address,100,116,True,2027-02-11 15:34:37,R_practice0012,email,EN,Yes
+2027-02-11 15:33:58,2027-02-11 15:35:06,IP Address,100,68,True,2027-02-11 15:35:06,R_practice0013,email,EN,Yes
+2027-02-11 15:32:15,2027-02-11 15:34:19,IP Address,100,124,True,2027-02-11 15:34:19,R_practice0014,email,EN,Yes
+2027-02-11 15:35:51,2027-02-11 15:37:08,IP Address,100,77,True,2027-02-11 15:37:08,R_practice0015,email,EN,No
+2027-02-11 15:33:53,2027-02-11 15:35:34,IP Address,100,101,True,2027-02-11 15:35:34,R_practice0016,email,EN,No
+2027-02-11 15:32:56,2027-02-11 15:34:24,IP Address,100,88,True,2027-02-11 15:34:24,R_practice0017,email,EN,No
+2027-02-11 15:35:55,2027-02-11 15:37:18,IP Address,100,83,True,2027-02-11 15:37:18,R_practice0018,email,EN,No
+2027-02-11 15:33:00,2027-02-11 15:33:41,IP Address,100,41,True,2027-02-11 15:33:41,R_practice0019,email,EN,No
+2027-02-11 15:33:56,2027-02-11 15:36:48,IP Address,100,172,True,2027-02-11 15:36:48,R_practice0020,email,EN,No
+2027-02-11 15:32:06,2027-02-11 15:34:59,IP Address,100,173,True,2027-02-11 15:34:59,R_practice0021,email,EN,Abstain
+2027-02-11 15:35:00,2027-02-11 15:37:45,IP Address,100,165,True,2027-02-11 15:37:45,R_practice0022,email,EN,Abstain
+2027-02-11 15:34:11,2027-02-11 15:36:25,IP Address,100,134,True,2027-02-11 15:36:25,R_practice0023,email,EN,Abstain

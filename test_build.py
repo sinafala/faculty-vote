@@ -33,13 +33,20 @@ class Apple:
     """A stand-in notary service. answers maps a submission (1, 2, …) to the status it shows
     at each time it is asked about; a missing answer means "In Progress"."""
 
-    def __init__(self, answers=None, wait_fails=False):
+    def __init__(self, answers=None, wait_fails=False, submit_fails=0, info_fails=()):
         self.answers = answers or {}
         self.asked = {}
         self.submitted = []
         self.wait_fails = wait_fails
+        self.submit_fails = submit_fails            # how many submissions fail first
+        self.info_fails = set(info_fails)           # which questions fail (1 = the first)
+        self.questions = 0
+        self.paused = []
 
     def submit(self):
+        if self.submit_fails:
+            self.submit_fails -= 1
+            raise RuntimeError("notarytool submit failed (exit status 1): no connection")
         sid = f"s{len(self.submitted) + 1}"
         self.submitted.append(sid)
         return sid
@@ -49,6 +56,9 @@ class Apple:
             raise RuntimeError("notarytool wait failed (exit status 1): timed out")
 
     def info(self, sid):
+        self.questions += 1
+        if self.questions in self.info_fails:
+            raise RuntimeError("notarytool info failed (exit status 1): no connection")
         n = self.asked[sid] = self.asked.get(sid, 0) + 1
         seq = self.answers.get(sid, [])
         status = seq[min(n, len(seq)) - 1] if seq else "In Progress"
@@ -57,7 +67,7 @@ class Apple:
     def run(self, tries=B.NOTARY_TRIES):
         said = []
         return B.notarise_with_retries(self.submit, self.wait, self.info, tries=tries,
-                                       say=said.append), said
+                                       say=said.append, pause=self.paused.append), said
 
 
 def main():
@@ -75,7 +85,7 @@ def main():
     check("the first held up, a second submission is accepted",
           r["id"] == "s2" and r["tries"] == 2 and a.submitted == ["s1", "s2"],
           f"{r['id']}, {a.submitted}")
-    check("it says it is submitting again", any("submitting again" in s for s in said))
+    check("it says it is trying again", any("trying again" in s for s in said))
 
     a = Apple({"s1": ["In Progress", "Accepted"]})
     r, _ = a.run()
@@ -100,6 +110,33 @@ def main():
         check("when Apple never answers, it gives up with a clear message",
               "had not finished any of 3 submissions" in str(e) and "s1, s2, s3" in str(e),
               str(e)[:70])
+
+    print("\nA call to Apple that fails outright is not an answer")
+    a = Apple({"s1": ["Accepted"]}, info_fails=[1])
+    r, said = a.run()
+    check("a question that fails is asked again, and the same submission serves",
+          r["id"] == "s1" and r["status"] == "Accepted" and r["tries"] == 2
+          and any("info failed" in s for s in said), f"{r}, {a.submitted}")
+
+    a = Apple({"s1": ["Accepted"]}, submit_fails=1)
+    r, said = a.run()
+    check("a submission that fails is made again after a pause",
+          r["id"] == "s1" and r["tries"] == 2 and a.paused == [B.NOTARY_PAUSE]
+          and any("submit failed" in s for s in said), f"{r}, {a.paused}")
+
+    a = Apple(submit_fails=B.NOTARY_REFUSALS)
+    try:
+        a.run()
+        check("submissions that keep failing, none ever taken, stop it soon", False, "went on")
+    except RuntimeError as e:
+        check("submissions that keep failing, none ever taken, stop it soon",
+              f"took none of {B.NOTARY_REFUSALS} submissions" in str(e)
+              and len(a.paused) == B.NOTARY_REFUSALS - 1, f"{str(e)[:60]}, {a.paused}")
+
+    a = Apple({"s1": ["In Progress", "In Progress", "Accepted"]}, info_fails=[2])
+    r, _ = a.run()
+    check("a failed question about one submission does not stop the others being asked",
+          r["status"] == "Accepted", f"{r}")
 
     print("\nThe retries fit in the job's time")
     with open(os.path.join(HERE, ".github", "workflows", "release.yml"), encoding="utf-8") as fh:

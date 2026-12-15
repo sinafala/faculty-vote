@@ -16,6 +16,11 @@ Modes:
     mailslow    a mailing reports nothing sent at the first look, everything at the next
     bounce      a mailing reports one invitation bounced
     nopages     Update Block is refused, so a ballot cannot be laid out in pages
+    lostreply   the first request to send the invitations is taken, but its answer is lost
+    dropped     the first request to send the invitations never arrives
+    lagexport   the first export lacks the last ballot, as a lagging export would
+    noright     a survey cannot be deleted: 403, as the real one told an account without
+                the scope (7 December 2026). The survey stays, and is still shown and listed
 """
 import io
 import json
@@ -36,7 +41,7 @@ def reset():
     STATE.clear()
     STATE.update({"surveys": {}, "lists": {}, "contacts": {}, "messages": {},
                   "distributions": {}, "collabs": [], "export_hits": 0, "n": 0,
-                  "mailed": {}})
+                  "mailed": {}, "lost": 0, "export_files": 0})
 
 
 #: Qualtrics blocks an email identical to one it sent the same address within this many
@@ -51,6 +56,21 @@ reset()
 def nid(prefix):
     STATE["n"] += 1
     return f"{prefix}_{STATE['n']:04d}abcdefgh"
+
+
+def forbidden():
+    """What Qualtrics answers when asked to show a survey definition that is not there: seen
+    live on 15 December 2026, for a survey deleted a second before. It gives an account
+    without the right the same answer (7 December), so the answer does not say which."""
+    return 403, err("QMST_2.1", "The operation is forbidden.", "403 - Forbidden")
+
+
+def not_found(code, message="The requested resource was not found."):
+    """What Qualtrics answers to the other requests about something already deleted, each
+    with the code and the words seen live on 15 December 2026 (the second dry run):
+    GET /surveys/{id}, GSI_12; a second DELETE of a survey, QMST_2.2; GET and DELETE of a
+    contact list, GET_MAILING_LIST_NOT_FOUND and DELETE_MAILING_LIST_NOT_FOUND."""
+    return 404, err(code, message, "404 - Not Found")
 
 
 def err(code, message, status="401 - Unauthorized"):
@@ -185,6 +205,15 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _hang_up(self):
+        """End the connection without an answer, as a lost reply looks to the program."""
+        import socket
+        self.close_connection = True
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
     def _body(self):
         n = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(n) if n else b""
@@ -292,6 +321,12 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, {"result": {"id": mid}})
 
         if p == "/API/v3/distributions":
+            # "dropped": the first request to send never reaches Qualtrics (nothing is
+            # mailed, and no answer comes). "lostreply": the first is taken and mailed, but
+            # its answer is lost. Either way the program is left not knowing.
+            if MODE == "dropped" and not STATE["lost"]:
+                STATE["lost"] += 1
+                return self._hang_up()
             did = nid("EMD")
             # Sent or blocked, contact by contact, as Qualtrics decides when it mails: an
             # identical message to the same address within 12 hours is blocked.
@@ -308,6 +343,9 @@ class H(BaseHTTPRequestHandler):
                     STATE["mailed"][key] = now
             STATE["distributions"][did] = {**body, "checks": 0, "sent": sent,
                                            "blocked": blocked}
+            if MODE == "lostreply" and not STATE["lost"]:
+                STATE["lost"] += 1
+                return self._hang_up()
             return self._send(200, {"result": {"id": did}})
 
         m = re.match(r"^/API/v3/surveys/([^/]+)/permissions/collaborations$", p)
@@ -334,6 +372,18 @@ class H(BaseHTTPRequestHandler):
                  "lastModified": "2026-12-08T00:00:00Z"}
                 for sid, s in STATE["surveys"].items()]}})
 
+        if p == "/API/v3/distributions":          # List Distributions: a survey's mailings
+            sid = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get(
+                "surveyId", [""])[0]
+            if not sid:
+                return self._send(400, err("RTE_2", "surveyId is required", "400 - Bad Request"))
+            return self._send(200, {"result": {"nextPage": None, "elements": [
+                {"id": did, "requestType": "Invite", "requestStatus": "Done",
+                 "sendDate": d.get("sendDate"), "recipients": d.get("recipients"),
+                 "surveyLink": d.get("surveyLink")}
+                for did, d in STATE["distributions"].items()
+                if d["surveyLink"]["surveyId"] == sid]}})
+
         m = re.match(r"^/API/v3/distributions/([^/]+)$", p)
         if m:                                     # a mailing's totals (never who got what)
             d = STATE["distributions"].get(m.group(1))
@@ -359,6 +409,14 @@ class H(BaseHTTPRequestHandler):
                 {"mailingListId": lid, "name": v["name"]}
                 for lid, v in STATE["lists"].items() if v["directory"] == m.group(1)]}})
 
+        m = re.match(r"^/API/v3/directories/([^/]+)/mailinglists/([^/]+)$", p)
+        if m:                                     # one contact list
+            v = STATE["lists"].get(m.group(2))
+            if v is None or v["directory"] != m.group(1):
+                return self._send(*not_found("GET_MAILING_LIST_NOT_FOUND"))
+            return self._send(200, {"result": {"mailingListId": m.group(2),
+                                               "name": v["name"]}})
+
         if p == "/API/v3/directories":
             return self._send(200, {"result": {"elements": [
                 {"directoryId": "POOL_other", "isDefault": False, "name": "Something else"},
@@ -376,7 +434,7 @@ class H(BaseHTTPRequestHandler):
         if m:
             s = STATE["surveys"].get(m.group(1))
             if s is None:
-                return self._send(404, err("RTE_3", "Survey not found", "404 - Not Found"))
+                return self._send(*forbidden())
             # As the live service gives it (the dry run's record, 7 December 2026): the
             # blocks, with an empty Trash block, and the survey flow.
             blocks = json.loads(json.dumps(s["blocks"]))
@@ -400,6 +458,10 @@ class H(BaseHTTPRequestHandler):
             else:                                 # otherwise the practice file given
                 with open(EXPORT_CSV, "rb") as fh:
                     data = fh.read()
+            STATE["export_files"] += 1
+            if MODE == "lagexport" and STATE["export_files"] == 1:
+                # Qualtrics' export running behind: the first one lacks the last ballot.
+                data = b"\n".join(data.rstrip(b"\r\n").split(b"\n")[:-1]) + b"\n"
             with zipfile.ZipFile(buf, "w") as z:
                 z.writestr("responses.csv", data)
             blob = buf.getvalue()
@@ -419,7 +481,7 @@ class H(BaseHTTPRequestHandler):
         if m:
             s = STATE["surveys"].get(m.group(1))
             if s is None:
-                return self._send(404, err("RTE_3", "Survey not found", "404 - Not Found"))
+                return self._send(*not_found("GSI_12", "Survey not found."))
             return self._send(200, {"result": {
                 "name": s["name"], "isActive": s["active"],
                 "responseCounts": {"auditable": s["finished"],
@@ -480,13 +542,17 @@ class H(BaseHTTPRequestHandler):
                                        "Qualtrics support.", "500 - Internal Server Error"))
         m = re.match(r"^/API/v3/survey-definitions/([^/]+)$", p)
         if m:
-            if STATE["surveys"].pop(m.group(1), None) is None:
-                return self._send(404, err("RTE_3", "Survey not found", "404 - Not Found"))
+            if m.group(1) not in STATE["surveys"]:
+                return self._send(*not_found("QMST_2.2",
+                                             "The requested resource could not be found"))
+            if MODE == "noright":
+                return self._send(*forbidden())
+            del STATE["surveys"][m.group(1)]
             return self._send(200, {"result": {"DeletedDate": "now"}})
         m = re.match(r"^/API/v3/directories/([^/]+)/mailinglists/([^/]+)$", p)
         if m:
             if STATE["lists"].pop(m.group(2), None) is None:
-                return self._send(404, err("RTE_3", "Not found", "404 - Not Found"))
+                return self._send(*not_found("DELETE_MAILING_LIST_NOT_FOUND"))
             return self._send(200, {"meta": {"httpStatus": "200 - OK"}})
         return self._send(404, err("RTE_1", f"No such route {p}", "404 - Not Found"))
 

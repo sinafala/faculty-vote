@@ -7,10 +7,15 @@ new folder, so every call lands in that folder's audit log as in a real vote:
 
   check the credentials; build the ballot and check it; load a voter list of three
   placeholder addresses (@example.edu: nobody is emailed, and no invitation is sent); open
-  the ballot; record three test ballots through Qualtrics' API (a full ranking; a partial
-  one, with an abstention; another partial one); close; download; count, and compare the result with what the
-  counting rule gives for those three ballots; seal the record, which deletes the survey
-  and the contact list from Qualtrics; check with Qualtrics that both are gone; verify.
+  the ballot; ask Qualtrics which mailings it holds for the ballot (none); build, check and
+  delete the two other kinds of ballot (a revote's, which asks for the ranking only, and a
+  one-candidate vote's, which has one question and no ranking); ask to delete one of those
+  again, and a contact list made and deleted for the purpose, which the program must see
+  are already gone (what a second try at sealing meets); record three test ballots
+  through Qualtrics' API (a full ranking; a partial one, with an abstention; another
+  partial one); close; download; count, and compare the result with what the counting rule
+  gives for those three ballots; seal the record, which deletes the survey and the contact
+  list from Qualtrics; check with Qualtrics that both are gone; verify.
 
 If it stops part-way, it deletes whatever it made. The folder stays, as the record of the
 run. What it cannot cover is the invitation email and the voting page: that
@@ -68,15 +73,15 @@ def ballot_values(definition, ballot):
     place's: an export of a carried question gives the source's number (seen in Qualtrics'
     own exports). That the API takes it so, and that the labelled export then names the
     candidate, is part of what this run proves."""
-    from qualtrics import NO_ONE, OFFER_MARK, PLACE_RE
+    from qualtrics import NO_ONE, PLACE_RE
     at = {k: name for name, k in ballot["rank"].items()}
     values, places, first = {"finished": 1}, {}, {}
     for qid, q in (definition.get("Questions") or {}).items():
         choices = {c["Display"]: cid for cid, c in (q.get("Choices") or {}).items()}
         text = q.get("QuestionText") or ""
         place = PLACE_RE.search(text.strip())
-        if q.get("QuestionType") == "MC" and OFFER_MARK in text:
-            name = text.split(OFFER_MARK, 1)[1].strip().rstrip("?")
+        name = tally.offer_name(text)
+        if q.get("QuestionType") == "MC" and name and not place:
             values[qid] = int(choices[ballot["yes"][name]])
         elif q.get("QuestionType") == "MC" and place:
             places[qid] = int(place.group(1))
@@ -112,7 +117,7 @@ def main():
                   or getpass.getpass("Qualtrics client secret (not shown): ").strip())
 
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
-    results, run = [], None
+    results, run, extra = [], None, []
 
     def step(label, fn):
         print(f"  …    {label}", end="\r", flush=True)
@@ -152,6 +157,68 @@ def main():
         step("open the ballot", run.open_ballot)
 
         sid = run.s.meta["survey_id"]
+
+        def no_mailings():
+            # The call the program makes when an attempt to send the invitations ended
+            # without an answer. Nothing was sent here, so Qualtrics must list nothing.
+            held = run.q.invitations_for(sid)
+            assert held == [], f"Qualtrics lists {len(held)} mailing(s) for a ballot none was sent for"
+        step("ask Qualtrics which mailings it holds for this ballot (none was sent)",
+             no_mailings)
+
+        def other_ballot(label, names, offer):
+            # Built, checked and deleted at once: it is never opened and nobody sees it.
+            other = run.q.create_ballot(f"API ACCESS TEST — {label} {stamp}", names,
+                                        offer=offer)
+            extra.append(other)
+            passed, checks = run.q.preflight(other, expected_names=names, offer=offer)
+            failed = [c["check"] + f" ({c['detail']})" for c in checks if not c["ok"]]
+            assert passed, "the ballot failed its check: " + "; ".join(failed)
+            run.q.delete_survey(other)
+            extra.remove(other)
+            return other
+        step("a revote's ballot (the ranking only) builds and passes its check",
+             lambda: other_ballot("revote ballot", NAMES[:2], False))
+        deleted = step("a one-candidate ballot (one question, no ranking) builds and passes "
+                       "its check", lambda: other_ballot("one-candidate ballot", NAMES[:1],
+                                                         True))
+
+        def said(fn):
+            # What Qualtrics answers to a request about something already deleted.
+            try:
+                fn()
+                return "200"
+            except QualtricsError as e:
+                return f"{e.status} {e.code or ''}".strip()
+
+        def deleted_again():
+            # A second try at sealing, after a deletion this folder could not record, asks
+            # Qualtrics to delete what is already gone. The program must see that it is
+            # gone, whatever Qualtrics answers. The answers are printed, and are in the log.
+            dirid = run.s.meta["directory_id"]
+            spare = run.q.create_contact_list(dirid, f"API ACCESS TEST — spare list {stamp}")
+            try:
+                run.q.delete_contact_list(dirid, spare)
+            except QualtricsError:
+                print(f"       the spare contact list {spare} could not be deleted; "
+                      f"tools/qualtrics_leftovers.py removes it")
+                raise
+            print("       about a deleted survey Qualtrics answers: to GET /surveys/{id} "
+                  + said(lambda: run.q.call("GET", f"/surveys/{deleted}"))
+                  + "; to GET /survey-definitions/{id} "
+                  + said(lambda: run.q.call("GET", f"/survey-definitions/{deleted}"))
+                  + "; to DELETE " + said(lambda: run.q.delete_survey(deleted)))
+            print("       about a deleted contact list: to GET "
+                  + said(lambda: run.q.call(
+                      "GET", f"/directories/{dirid}/mailinglists/{spare}"))
+                  + "; to DELETE " + said(lambda: run.q.delete_contact_list(dirid, spare)))
+            for kind, ident in (("survey", deleted), ("contact list", spare)):
+                # Either answer lets a vote go on. A refusal is raised, and fails this step.
+                print(f"       the program takes the {kind} as: "
+                      f"{run._remove(run.s, kind, ident)}")
+        step("asked to delete a survey and a contact list already deleted, the program sees "
+             "they are already gone", deleted_again)
+
         definition = run.q.call("GET", f"/survey-definitions/{sid}")
         time.sleep(0 if a.stand_in else 5)        # a moment for the survey just opened
 
@@ -236,17 +303,13 @@ def main():
         step("seal the record (deleting the vote from Qualtrics), and verify it", sealed)
 
         def gone_from_qualtrics():
+            # Asked the way the program asks: Qualtrics will not show it, and does not list
+            # it among what the account holds. (Qualtrics answers 403 "forbidden" for a
+            # deleted survey, not 404: this run's first try, 15 December 2026.)
             m = run.s.meta
-            for what, path in (("survey", f"/survey-definitions/{m['survey_id']}"),
-                               ("contact list", f"/directories/{m['directory_id']}/"
-                                                f"mailinglists/{m['mailing_list_id']}")):
-                try:
-                    run.q.call("GET", path)
-                except QualtricsError as e:
-                    if e.status == 404:
-                        continue
-                    raise
-                raise AssertionError(f"the {what} is still in Qualtrics")
+            assert run.q.survey_gone(m["survey_id"]), "the survey is still in Qualtrics"
+            assert run.q.contact_list_gone(m["directory_id"], m["mailing_list_id"]), (
+                "the contact list is still in Qualtrics")
         step("Qualtrics no longer has the survey or the contact list", gone_from_qualtrics)
     except Exception as e:  # noqa: BLE001 -- any failure is reported, then cleaned up
         if not results or results[-1][1]:
@@ -267,6 +330,12 @@ def main():
                     print(f"  deleted the contact list {m['mailing_list_id']}")
                 except QualtricsError as e:
                     print(f"  could not delete the contact list: {e}")
+            for other in extra:
+                try:
+                    run.q.delete_survey(other)
+                    print(f"  deleted the extra test ballot {other}")
+                except QualtricsError as e:
+                    print(f"  could not delete the extra test ballot {other}: {e}")
         if httpd:
             httpd.shutdown()
 
