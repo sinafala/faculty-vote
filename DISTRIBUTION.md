@@ -20,6 +20,11 @@ key typed into a conversation, that is a mistake — stop and use the script.
 | Windows x64 | `…-windows-x86_64-portable.zip` | **no** |
 | Every release | `SHA256SUMS` | |
 
+On the `simple-gui` branch each job also builds **Faculty Vote Simple** (`simple_app.py`,
+`--app simple`): the same four files named `FacultyVoteSimple-<version>-…`, signed the same
+way, with its own Windows installer identifier (`packaging/windows/facultyvote-simple.iss`)
+so the two programs install side by side. Its build report is `build-report-simple.json`.
+
 **Linux is deliberately not built.** The program is a tkinter window, so an AppImage would have
 to carry the system Tk, and nobody has asked for it. The build tool will make a `.tar.gz` on
 Linux if it is ever wanted; it is simply not in the workflow.

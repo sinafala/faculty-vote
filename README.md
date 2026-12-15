@@ -180,6 +180,39 @@ system's store are filled in again; nothing else carries over. The vote's folder
 only place it can be found, and the next vote begins from scratch. (A revote's sealing
 returns to its first vote instead, as above; the window is cleared once that is sealed.)
 
+### The simple window (on the `simple-gui` branch, not yet released)
+
+`simple_app.py` runs the same vote with only what a person must give: their name, the
+Qualtrics keys (once, if none are kept), the vote's title, its candidates and its voters
+(typed, pasted or from a file). **Send the ballot** then builds it, checks it, loads the
+voters, opens it, sends the invitations and confirms they all went out, with none of those
+steps shown. Voting stays open, with the turnout shown (asked for every 5 minutes, or
+at once with **Refresh the count**), until **Close the vote and tally**:
+the program closes, downloads, counts and seals the vote, and shows the result. If the
+count calls for a revote, **Send the revote** sends it to the same voters, and sealing the
+revote seals the first vote too. When something goes wrong, the window shows only the error,
+with what may be done: try again, or abandon the vote (until its ballot closes). When the
+vote is over, the window is cleared. A vote left open when the program closes is carried
+on when it starts again.
+
+Two things differ from the full window: the number who may vote is the number of voters
+listed, not entered separately; and each vote's folder is made for it, under the folder the
+last vote went in (or `Documents/Faculty votes`), named by the date and the title.
+
+The record is the full window's, step for step: `autopilot.py` drives `votecontrol.py`, so
+every rule is the procedure's own, and any vote can be opened in the full window too.
+
+It is its own program, **Faculty Vote Simple** (a green icon), installed beside Faculty Vote
+from its own installer: `FacultyVoteSimple-<version>-…` (`tools/build_installer.py --app
+simple`). Both programs share the kept Qualtrics keys; **Forget the kept Qualtrics keys…**,
+on its first screen while keys are kept, removes them.
+
+```bash
+python3 simple_app.py                  # against Qualtrics
+python3 simple_app.py --stand-in       # the stand-in: nobody is emailed
+python3 simple_app.py --stand-in tie   # the same, with a tie and its revote
+```
+
 ### Anonymity
 
 - Every ballot is built with Qualtrics' "Anonymize responses" on, and no invitation goes out
@@ -241,6 +274,8 @@ into a git repository.
 | File | What it is |
 |---|---|
 | `ballot_app.py` | The window. Every step of the vote goes through `votecontrol.py`. |
+| `simple_app.py` | The simple window: the inputs, then the whole vote done out of sight. |
+| `autopilot.py` | Its driver: each step through `votecontrol.py`, stopping only for a person. |
 | `votecontrol.py` | The vote as a set of steps, with no window attached. |
 | `qualtrics.py` | Every Qualtrics call, each one written to the audit log. |
 | `session.py` | One vote as a folder, plus the state machine that refuses out-of-order steps. |
@@ -267,6 +302,7 @@ python3 test_audit.py        # the record and the state machine
 python3 test_qualtrics.py    # the Qualtrics client, over real HTTP to a stand-in
 python3 test_app.py          # a whole vote, driven through the app's own logic
 python3 test_gui.py          # the real window, clicked through a whole vote
+python3 test_simple.py       # the simple window and its driver, with a tie and its revote
 python3 test_authorship.py   # authors, licence and repository stated alike everywhere
 python3 test_build.py        # the build's notarisation retries, against a stand-in Apple
 python3 ballot_app.py --self-test     # what the built program checks about itself

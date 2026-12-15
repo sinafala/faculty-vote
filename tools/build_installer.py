@@ -9,7 +9,8 @@ Steps:
    module PyInstaller failed to collect;
 4. the installer: a ``.dmg`` on macOS (``hdiutil``); on Windows a portable ``.zip`` and, when
    Inno Setup's ``ISCC`` is found, a ``-setup.exe``;
-5. ``dist/build-report.json``: what was made, its size and SHA-256.
+5. ``dist/build-report.json`` (``build-report-simple.json`` for the simple window): what was
+   made, its size and SHA-256.
 
 On macOS ``--sign`` also signs the program with a Developer ID, inside out, with the hardened
 runtime and a secure timestamp, before the image is made; then signs the image, has Apple
@@ -20,6 +21,7 @@ which form was used, never a value.
 
     python3 tools/build_installer.py                 # unsigned, for testing
     python3 tools/build_installer.py --sign          # signed and notarised (macOS)
+    python3 tools/build_installer.py --app simple    # the simple window (simple_app.py)
 """
 from __future__ import annotations
 
@@ -45,7 +47,30 @@ sys.path.insert(0, str(ROOT))
 import version as V                                                      # noqa: E402
 import guide                                                             # noqa: E402
 
-NAME, SLUG = V.APP_NAME, V.SLUG
+#: The programs built here: the full window, and the simple one, which runs the same vote
+#: asking only what a person must give. --app chooses; each has its own name, icon colour,
+#: installer and report, so the two can be installed side by side.
+PROGRAMS = {
+    "full": {"name": V.APP_NAME, "slug": V.SLUG, "script": "ballot_app.py",
+             "bundle_id": "edu.osu.sociology.facultyvote", "iss": "facultyvote.iss",
+             "colour": (31, 56, 100), "guide": True, "suffix": "",
+             "forget": "Forget them… on the Start tab"},
+    "simple": {"name": "Faculty Vote Simple", "slug": "FacultyVoteSimple",
+               "script": "simple_app.py", "bundle_id": "edu.osu.sociology.facultyvote.simple",
+               "iss": "facultyvote-simple.iss", "colour": (22, 96, 72), "guide": False,
+               "suffix": "-simple",
+               "forget": "Forget the kept Qualtrics keys… on the first screen"},
+}
+PROGRAM = PROGRAMS["full"]
+NAME, SLUG = PROGRAM["name"], PROGRAM["slug"]
+
+
+def choose(app: str) -> None:
+    """Build this program (a key of PROGRAMS) from here on."""
+    global PROGRAM, NAME, SLUG
+    PROGRAM = PROGRAMS[app]
+    NAME, SLUG = PROGRAM["name"], PROGRAM["slug"]
+
 BUILD = ROOT / "build"
 DIST = ROOT / "dist"
 #: The one-page guide shipped beside the program (made from guide.py).
@@ -83,9 +108,10 @@ def _png(path: Path, size: int) -> Path:
     """Draw the icon and write it as a PNG, with no imaging library.
 
     A navy square, a paler ballot box, and a tick. Deliberately plain: it has to read at
-    16 pixels in a Windows task bar.
+    16 pixels in a Windows task bar. The simple window's is green, to tell the two apart.
     """
-    navy, paper, ink, clear = (31, 56, 100), (245, 247, 250), (255, 255, 255), (31, 56, 100)
+    navy = PROGRAM["colour"]
+    paper, ink, clear = (245, 247, 250), (255, 255, 255), navy
     px = [[clear for _ in range(size)] for _ in range(size)]
     u = size / 32.0
 
@@ -207,7 +233,7 @@ def check_shipped(folder: Path) -> list[str]:
 
 def run_self_test(program: Path, out: Path) -> dict:
     """Run the built program's own self-test and keep its report."""
-    report = out / "self-test.json"
+    report = out / f"self-test{PROGRAM['suffix']}.json"
     done = subprocess.run([str(program), "--self-test", "--report", str(report)],
                           capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=300)
@@ -445,7 +471,7 @@ MAC_README_SIGNED = """\
 The program talks to Qualtrics and to nothing else. Each vote's folder is chosen by whoever
 runs it; the program keeps nothing anywhere else except the few settings in
 ~/Library/Application Support/BallotApp, which hold no credentials, and, if you agree, the
-Qualtrics keys in your Keychain (Forget them… on the Start tab removes them).
+Qualtrics keys in your Keychain ({forget} removes them).
 """
 
 MAC_README_UNSIGNED = """\
@@ -469,8 +495,10 @@ def _dmg(app: Path, out: Path, readme: str) -> Path:
         subprocess.run(["ditto", str(app), str(stage / app.name)], check=True)
         (stage / "Applications").symlink_to("/Applications")
         (stage / "READ ME FIRST.txt").write_text(
-            readme.format(name=NAME, version=V.__version__), encoding="utf-8", newline="\n")
-        guide.write_quick_guide(stage / QUICK_GUIDE)      # beside the app, not inside it
+            readme.format(name=NAME, version=V.__version__, forget=PROGRAM["forget"]),
+            encoding="utf-8", newline="\n")
+        if PROGRAM["guide"]:
+            guide.write_quick_guide(stage / QUICK_GUIDE)  # beside the app, not inside it
         dmg = out / f"{SLUG}-{V.__version__}-macos-{_arch()}.dmg"
         dmg.unlink(missing_ok=True)
         subprocess.run(["hdiutil", "create", "-volname", NAME, "-srcfolder", str(stage),
@@ -482,7 +510,8 @@ def _dmg(app: Path, out: Path, readme: str) -> Path:
 
 def _windows(folder: Path, out: Path, icon: Path) -> list[Path]:
     made = []
-    guide.write_quick_guide(folder / QUICK_GUIDE)       # in the zip and the installer
+    if PROGRAM["guide"]:
+        guide.write_quick_guide(folder / QUICK_GUIDE)   # in the zip and the installer
     portable = out / f"{SLUG}-{V.__version__}-windows-{_arch()}-portable.zip"
     with zipfile.ZipFile(portable, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for p in sorted(folder.rglob("*")):
@@ -498,7 +527,7 @@ def _windows(folder: Path, out: Path, icon: Path) -> list[Path]:
         print("Inno Setup (ISCC) was not found: only the portable zip was made.",
               file=sys.stderr)
         return made
-    script = ROOT / "packaging" / "windows" / "facultyvote.iss"
+    script = ROOT / "packaging" / "windows" / PROGRAM["iss"]
     subprocess.run([iscc, f"/DAppVersion={V.__version__}", f"/DSourceDir={folder}",
                     f"/DOutputDir={out}", f"/DIconFile={icon}", f"/DArch={_arch()}",
                     str(script)], check=True)
@@ -510,12 +539,15 @@ def _windows(folder: Path, out: Path, icon: Path) -> list[Path]:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--app", choices=sorted(PROGRAMS), default="full",
+                    help="which program: the full window (default) or the simple one")
     ap.add_argument("--out", default=str(DIST), help="where the installers go")
     ap.add_argument("--sign", action="store_true",
                     help="macOS: sign with a Developer ID, notarise and staple")
     ap.add_argument("--unsigned-reason", default="",
                     help="recorded in the build report when --sign is not used")
     a = ap.parse_args(argv)
+    choose(a.app)
     out = Path(a.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     started = {"program": NAME, "version": V.__version__, "platform": sys.platform,
@@ -543,10 +575,10 @@ def main(argv=None) -> int:
            "--distpath", str(DIST), "--workpath", str(BUILD),
            "--specpath", str(BUILD), "--icon", str(icon)]
     if sys.platform == "darwin":
-        cmd += ["--osx-bundle-identifier", "edu.osu.sociology.facultyvote"]
+        cmd += ["--osx-bundle-identifier", PROGRAM["bundle_id"]]
     for m in HIDDEN:
         cmd += ["--hidden-import", m]
-    cmd += [str(ROOT / "ballot_app.py")]
+    cmd += [str(ROOT / PROGRAM["script"])]
     subprocess.run(cmd, check=True, cwd=ROOT)
 
     if sys.platform == "darwin":
@@ -605,14 +637,15 @@ def main(argv=None) -> int:
               "self_test": self_test,
               "files": [{"file": p.name, "bytes": p.stat().st_size, "sha256": _sha256(p)}
                         for p in made if p.exists()]}
-    (out / "build-report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    report_file = out / f"build-report{PROGRAM['suffix']}.json"
+    report_file.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
     print("\nBuilt:")
     for f in report["files"]:
         print(f"  {f['file']}  ({f['bytes']:,} bytes)\n    sha256 {f['sha256']}")
     if not signing and sys.platform == "darwin":
         print("\nThis build is NOT signed. Users will have to allow it in Privacy & Security.")
-    print(f"\nThe build report is {out / 'build-report.json'}.")
+    print(f"\nThe build report is {report_file}.")
     return 0
 
 

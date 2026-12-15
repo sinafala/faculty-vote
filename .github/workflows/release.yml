@@ -1,7 +1,8 @@
 # The Faculty Vote installers, built from one tagged commit and attached to a GitHub release:
 # macOS for Apple silicon and for Intel (signed and notarised when the Apple secrets below are
 # set), and Windows (a setup program and a portable zip; not signed). Each build runs the frozen
-# program's own self-test, and the build fails if it does not pass.
+# program's own self-test, and the build fails if it does not pass. On the simple-gui branch,
+# every job builds both programs: Faculty Vote, and Faculty Vote Simple (simple_app.py).
 #
 # When it runs: on a pushed tag v<version>, every target, then a draft release; or by hand
 # (Actions › Release › Run workflow, or `gh workflow run release.yml [-f macos=true]`), which
@@ -63,7 +64,7 @@ jobs:
     needs: version
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 100       # two programs, each notarised with its retries
     strategy:
       fail-fast: false
       # Every target on a tag. By hand, Windows alone unless `macos` is ticked, so the smallest
@@ -100,7 +101,9 @@ jobs:
       - name: The window's tests (macOS)
         if: runner.os == 'macOS'
         continue-on-error: true      # runners' GUI sessions vary
-        run: python test_gui.py
+        run: |
+          python test_gui.py
+          python test_simple.py
 
       - name: Inno Setup (Windows)
         if: runner.os == 'Windows'
@@ -153,14 +156,18 @@ jobs:
 
       - name: Build the program and its installer (signed)
         if: runner.os == 'macOS' && env.HAS_APPLE == 'true'
-        run: python tools/build_installer.py --out dist --sign
+        run: |
+          python tools/build_installer.py --out dist --sign
+          python tools/build_installer.py --app simple --out dist --sign
 
       - name: Build the program and its installer (unsigned)
         if: runner.os != 'macOS' || env.HAS_APPLE != 'true'
         shell: bash
         run: |
-          python tools/build_installer.py --out dist \
-            --unsigned-reason "Windows is not code-signed (see DISTRIBUTION.md); on macOS, no Apple secrets are set in this repository."
+          for APP in full simple; do
+            python tools/build_installer.py --app "$APP" --out dist \
+              --unsigned-reason "Windows is not code-signed (see DISTRIBUTION.md); on macOS, no Apple secrets are set in this repository."
+          done
 
       - name: Remove the temporary keychain (macOS)
         if: always() && runner.os == 'macOS' && env.HAS_APPLE == 'true'
@@ -169,7 +176,9 @@ jobs:
 
       - name: Name the build report
         shell: bash
-        run: cp dist/build-report.json "dist/build-report-${{ matrix.name }}.json"
+        run: |
+          cp dist/build-report.json "dist/build-report-${{ matrix.name }}.json"
+          cp dist/build-report-simple.json "dist/build-report-simple-${{ matrix.name }}.json"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -178,6 +187,9 @@ jobs:
             dist/FacultyVote-*.dmg
             dist/FacultyVote-*-setup.exe
             dist/FacultyVote-*-portable.zip
+            dist/FacultyVoteSimple-*.dmg
+            dist/FacultyVoteSimple-*-setup.exe
+            dist/FacultyVoteSimple-*-portable.zip
             dist/build-report-*.json
           if-no-files-found: error
           retention-days: 14
@@ -200,7 +212,7 @@ jobs:
       - name: Checksums
         run: |
           cd artifacts
-          sha256sum FacultyVote-* > SHA256SUMS
+          sha256sum FacultyVote-* FacultyVoteSimple-* > SHA256SUMS
           cat SHA256SUMS
       - name: Attest where each installer was built
         # Anyone can then check a download: gh attestation verify <file> -R sinafala/faculty-vote
@@ -210,6 +222,9 @@ jobs:
             artifacts/FacultyVote-*.dmg
             artifacts/FacultyVote-*-setup.exe
             artifacts/FacultyVote-*-portable.zip
+            artifacts/FacultyVoteSimple-*.dmg
+            artifacts/FacultyVoteSimple-*-setup.exe
+            artifacts/FacultyVoteSimple-*-portable.zip
       - name: The release
         env:
           GH_TOKEN: ${{ github.token }}

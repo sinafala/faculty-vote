@@ -107,9 +107,33 @@ def main():
     build = re.search(r"\n  build:\n(.*?)\n  [a-z]+:\n", flow, re.DOTALL)
     limit = int(re.search(r"timeout-minutes:\s*(\d+)", build.group(1)).group(1)) if build else 0
     minutes = int(B.NOTARY_WAIT.rstrip("m")) * B.NOTARY_TRIES
-    check("every try's wait, with 15 minutes for the rest of the build, fits in the job",
-          minutes + 15 <= limit, f"{B.NOTARY_TRIES} × {B.NOTARY_WAIT} = {minutes} min; "
-                                 f"job limit {limit} min")
+    programs = 1 + flow.count("--app simple --out dist --sign")
+    check("every try's wait, for each program notarised, with 15 minutes for the rest of the "
+          "build, fits in the job", minutes * programs + 15 <= limit,
+          f"{programs} × {B.NOTARY_TRIES} × {B.NOTARY_WAIT} = {minutes * programs} min; "
+          f"job limit {limit} min")
+
+    print("\nBoth programs: the full window, and the simple one")
+    import simple_app
+    simple = B.PROGRAMS["simple"]
+    check("the simple window is named as the build names it",
+          simple_app.APP == simple["name"], simple_app.APP)
+    for key, prog in B.PROGRAMS.items():
+        iss = open(os.path.join(HERE, "packaging", "windows", prog["iss"]),
+                   encoding="utf-8").read()
+        exe = prog["slug"] + ".exe"
+        check(f"{key}: its program and its Windows installer agree on the names",
+              os.path.isfile(os.path.join(HERE, prog["script"]))
+              and f"OutputBaseFilename={prog['slug']}-{{#AppVersion}}-windows-" in iss
+              and f"{{app}}\\{exe}" in iss and f"AppName={prog['name']}" in iss, key)
+        check(f"{key}: the workflow builds it and keeps its installers",
+              f"dist/{prog['slug']}-*.dmg" in flow and f"dist/{prog['slug']}-*-setup.exe" in flow
+              and (key == "full" or f"--app {key}" in flow), key)
+    ids = [re.search(r"AppId=\{\{([0-9A-F-]+)\}",
+                     open(os.path.join(HERE, "packaging", "windows", p["iss"]),
+                          encoding="utf-8").read()).group(1) for p in B.PROGRAMS.values()]
+    check("each has its own Windows identifier, so one never replaces the other",
+          len(set(ids)) == len(ids), ids)
 
     print("\nThe Mac bundle carries the program's version")
     import plistlib

@@ -2,6 +2,22 @@
 
 ## 3.1.0, not yet released
 
+- **The simple window** (`simple_app.py`, on the `simple-gui` branch; Sam, 14 December
+  2026: "automates absolutely everything except the required inputs from the user ...
+  don't reveal any of the intermediate steps; only feed back an error message if something
+  goes wrong"). The operator gives their name, the keys if none are kept, the title, the
+  candidates and the voters; sends the ballot; closes the vote; sends a revote if one is
+  needed. Everything else is done out of sight by `autopilot.py`, through `votecontrol.py`,
+  so the record is the full window's. Errors are shown with what may be done (try again,
+  or abandon). A vote left open is carried on at the next start. The number who may vote
+  is the number of voters listed. `--stand-in` runs it with nobody emailed. Tested by
+  `test_simple.py`, against the stand-in. While voting is open, **Refresh the count** asks
+  at once how many have voted; it is otherwise asked every 5 minutes. The vote is closed
+  with **Close the vote and tally**. It is its own program, Faculty Vote Simple, with a
+  green icon and its own installers (`tools/build_installer.py --app simple`; the
+  workflow on this branch builds both programs), and its own self-test inside the built
+  program. **Forget the kept Qualtrics keys…** removes kept keys.
+
 - **One revote, then the chair, as the rule says** (Sam, 14 December 2026, after the last
   read of the texts found the program offered a second revote). A revote cannot have a
   revote of its own. If the revote is still tied, its result says so, STILL TIED AFTER THE

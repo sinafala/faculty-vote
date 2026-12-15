@@ -1614,13 +1614,14 @@ class NewVoteDialog:
         self.top.destroy()
 
 
-def self_test(report_path=None):
+def self_test(report_path=None, program=None, extra=()):
     """Prove the frozen program actually works, without opening a window.
 
     The build runs this inside the finished .app or .exe. It is the check that catches what
     freezing breaks: a module PyInstaller failed to collect, a data path that only existed in
     the source tree, a Python that cannot open a window at all. Counting a known ballot and
-    comparing the answer is the part that would catch a broken tally.
+    comparing the answer is the part that would catch a broken tally. program and extra:
+    another window's name, and its own checks as (label, fn) (the simple window's build).
     """
     import json
     import tempfile
@@ -1698,7 +1699,10 @@ def self_test(report_path=None):
         return name
     step("it can keep the Qualtrics keys in the system's store", can_keep_the_keys)
 
-    out = {"program": version_mod.APP_NAME, "version": version_mod.__version__,
+    for label, fn in extra:
+        step(label, fn)
+
+    out = {"program": program or version_mod.APP_NAME, "version": version_mod.__version__,
            "python": sys.version.split()[0], "platform": sys.platform,
            "frozen": bool(getattr(sys, "frozen", False)),
            "passed": ok, "checks": results}
