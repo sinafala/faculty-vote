@@ -104,9 +104,17 @@ jobs:
       - name: The window's tests (macOS)
         if: runner.os == 'macOS'
         continue-on-error: true      # runners' GUI sessions vary
+        timeout-minutes: 15          # a suite that waits for good must not hold the build
+        env:
+          PYTHONUNBUFFERED: "1"      # each line as it is printed, so the log is in order
         run: |
-          python test_gui.py
-          python test_simple.py
+          FAILED=""
+          for T in test_gui test_simple; do
+            python "$T.py" || FAILED="$FAILED $T"
+          done
+          if [ -n "$FAILED" ]; then
+            echo "::error::failed:$FAILED"; exit 1
+          fi
 
       - name: Inno Setup (Windows)
         if: runner.os == 'Windows'

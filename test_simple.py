@@ -55,6 +55,11 @@ def practice(name):
 def main():
     import textout
     textout.utf8()
+    # A window suite that waits for something that never comes would wait for good, and
+    # print nothing (on GitHub's Macs, 15 December 2026, for 47 minutes). After five minutes
+    # it says where every thread is, and stops. A whole run takes about a minute.
+    import faulthandler
+    faulthandler.dump_traceback_later(300, exit=True)
     tmp = tempfile.mkdtemp(prefix="simpletest_")
     config.app_dir = lambda: os.path.join(tmp, "settings")
     url, httpd = fake_qualtrics.serve(0, "good", practice("export_1_clear_winner.csv"))
