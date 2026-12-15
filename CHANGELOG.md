@@ -35,6 +35,9 @@ stand-in, and still needs a live run, is listed at the end.
   again.
 - **Voters are told a ballot is cast only on submitting**: the invitation says that a ballot
   left before its last page records nothing.
+- **Voters are told how an unranked candidate counts**: the ranking's first page ends "A
+  candidate you do not rank counts below every candidate you rank." (The procedure listed
+  this among the things voters were not told.)
 
 **Faults found by the audits**
 

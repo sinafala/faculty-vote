@@ -64,6 +64,10 @@ request body is how 3.0.1's ranking question failed):
   DELETE. So a second try at deleting is answered 404 throughout, which the program takes
   as "already gone"; the 403 comes only when a deleted survey is asked for by its
   definition. The stand-in answers each of these as Qualtrics did.
+- Added 15 December 2026, after that run, and not yet sent live: the last sentence of the
+  ranking's first page ("A candidate you do not rank counts below every candidate you
+  rank."). It is more text in a question whose definition is proven; tools/live_dry_run.py
+  sends it.
 Where Qualtrics needs a retry (survey indexing lag on export) that is built in, because it
 is not an error, it is how the service behaves.
 
@@ -419,11 +423,13 @@ class Qualtrics:
     #: since 3 June 2026) shows that only as drag-and-drop, on which a voter ranks every
     #: candidate or none, and records an untouched list as unanswered. One multiple-choice
     #: question per place, each on its own page, lets a voter rank as few candidates as they
-    #: like, and never the same one twice.
+    #: like, and never the same one twice. Its last sentence (15 December 2026) tells voters
+    #: the count's rule for a candidate left unranked, which the procedure listed among the
+    #: things voters were not told.
     RANK_INTRO = ("Rank the candidates in order of preference, one place per page, starting "
                   "with your first choice. Each later page lists only the candidates you have "
                   "not yet ranked. To rank fewer, leave the remaining places empty, or choose "
-                  "No one.")
+                  "No one. A candidate you do not rank counts below every candidate you rank.")
 
     @staticmethod
     def place_question(k, names, before=None):

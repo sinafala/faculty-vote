@@ -53,7 +53,7 @@ META_TEXT = ["Start Date", "End Date", "Response Type", "Progress", "Duration (i
 RANK_INTRO = ("Rank the candidates in order of preference, one place per page, starting "
               "with your first choice. Each later page lists only the candidates you have "
               "not yet ranked. To rank fewer, leave the remaining places empty, or choose "
-              "No one.")
+              "No one. A candidate you do not rank counts below every candidate you rank.")
 
 
 def ordinal(k):
